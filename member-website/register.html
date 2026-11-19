@@ -4,19 +4,36 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Member Registration</title>
+
+    <!-- SMART GYM Favicon -->
+    <link rel="icon" type="image/png" href="assets/smart-gym-favicon.png">
+
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
     <div class="login-container">
+        <img
+        src="assets/logo.png"
+        alt="SMART GYM Logo"
+        class="gym-logo"
+    >
         <div class="gym-title"><h1>SMART GYM</h1><p>Member Portal</p></div>
         <div class="login-card">
             <h1>New Member</h1>
             <p class="subtitle">Verify your WhatsApp number and choose a membership plan.</p>
             <form id="registerForm">
+                <div class="gym-selection">
+                    <label for="gymSearch">Choose Your Gym</label>
+                    <div class="gym-autocomplete">
+                        <input type="search" id="gymSearch" placeholder="Search your gym name or code..." autocomplete="off" aria-autocomplete="list" aria-controls="gymSuggestions">
+                        <div id="gymSuggestions" class="gym-suggestions" role="listbox" hidden></div>
+                    </div>
+                    <button type="button" id="confirmGymButton" disabled>Confirm Gym</button>
+                </div>
                 <label for="fullName">Full Name</label>
                 <input type="text" id="fullName" autocomplete="name" maxlength="256" placeholder="Enter your full name" required>
                 <label for="phone">WhatsApp Number</label>
-                <input type="tel" id="phone" autocomplete="tel" maxlength="64" placeholder="e.g. 0167619166 or 60167619166" required>
+                <input type="tel" id="phone" autocomplete="tel" maxlength="64" placeholder="e.g. 01XXXXXXXX or 601XXXXXXXXX" required>
                 <div style="display:none">
                     <button type="button" id="sendOtpButton">Get WhatsApp OTP</button>
                     <p id="otpMessage" role="status" aria-live="polite"></p>
@@ -24,6 +41,10 @@
                     <input type="text" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code">
                     <button type="button" id="verifyOtpButton">Verify Number</button>
                 </div>
+                <label for="photo">Profile Photo</label>
+                <input type="file" id="photo" accept="image/jpeg,image/png,image/webp" required>
+                <p class="photo-help">Choose a clear photo of your face. Good lighting, one person, no sunglasses or face covering. JPEG, PNG or WebP, maximum 5 MB.</p>
+                <img id="registrationPhotoPreview" alt="Selected profile photo" hidden style="width:100%;max-height:240px;object-fit:contain;margin-bottom:16px;border-radius:10px">
                 <label for="planId">Membership Plan</label>
                 <select id="planId" required disabled><option value="">Loading plans...</option></select>
                 <p id="paymentInstructions" class="registration-payment"></p>
@@ -36,17 +57,6 @@
 <p id="paymentStatus" class="registration-payment"></p>
 
 <button type="button" id="retryPlansButton" hidden>Reload Plans</button>
-                <!-- Receipt upload is temporarily disabled. Remove hidden to re-enable it. -->
-                <div id="receiptUploadSection" hidden>
-                    <label for="receipt">Payment Receipt</label>
-                    <input type="file" id="receipt" accept="image/jpeg,image/png,image/webp">
-                    <p class="photo-help">Upload your payment receipt as JPEG, PNG or WebP, maximum 5 MB.</p>
-                </div>
-                <label for="photo">Profile Photo</label>
-                <input type="file" id="photo" accept="image/jpeg,image/png,image/webp" required>
-                <p class="photo-help">Choose a clear photo of your face. Good lighting, one person, no sunglasses or face covering. JPEG, PNG or WebP, maximum 5 MB.</p>
-                <img id="registrationPhotoPreview" alt="Selected profile photo" hidden style="width:100%;max-height:240px;object-fit:contain;margin-bottom:16px;border-radius:10px">
-                <button type="submit" id="registerButton" disabled>Submit Registration</button>
             </form>
             <p id="message" role="status" aria-live="polite">Your registration will be reviewed by the gym before membership is activated.</p>
             <div class="register-section"><p>Already a member?</p><a href="index.html">Back to Login</a></div>

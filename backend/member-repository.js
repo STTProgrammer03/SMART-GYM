@@ -219,7 +219,7 @@ async staffByPhone(phone) {
 
   completeRegistration(id, photoKey, receiptKey) {
     return this.query(`UPDATE dbo.member_app_requests
-      SET photo_key=@photoKey, receipt_key=@receiptKey, updated_at=SYSUTCDATETIME()
+      SET photo_key=COALESCE(@photoKey, photo_key), receipt_key=@receiptKey, updated_at=SYSUTCDATETIME()
       WHERE workspace_id=@workspace AND id=@id AND kind='REGISTER' AND status IN ('PENDING','PROCESSING');
       IF @@ROWCOUNT=0 THROW 50004, 'Registration request unavailable', 1;`,
       { id, photoKey, receiptKey });
@@ -573,7 +573,7 @@ async createPaymentTransaction({
     return rows[0] ?? null;
   }
 
-  async activatePaidRenewal(requestId) {
+  async activatePaidRenewal(requestId, receiptKey) {
     return this.transaction(async (repo) => {
       const rows = await repo.query(`
         SET NOCOUNT ON;
@@ -634,6 +634,7 @@ async createPaymentTransaction({
 
         UPDATE dbo.member_app_requests
         SET status = 'APPROVED',
+            receipt_key = @receiptKey,
             reviewed_at = @now,
             updated_at = @now
         WHERE id = @requestId
@@ -645,7 +646,7 @@ async createPaymentTransaction({
           THROW 50005, 'Renewal request status could not be updated.', 1;
 
         SELECT CAST(1 AS bit) AS activated;
-      `, { requestId });
+      `, { requestId, receiptKey });
 
       return rows[0]?.activated === true;
     });

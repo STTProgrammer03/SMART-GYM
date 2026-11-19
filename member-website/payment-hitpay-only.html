@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Payment - U FITNESS GYM</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/config.js"></script>
+    <script>const API_BASE_URL = window.MEMBER_API_BASE_URL || "";</script>
+
+    <style>
+        body { background: linear-gradient(135deg, #f4f7fb, #eef2f7); }
+        .login-container { padding: 32px 16px; }
+        .login-card { max-width: 520px; box-shadow: 0 18px 50px rgba(16, 24, 40, .10); }
+        .subtitle { line-height: 1.55; }
+        .order-summary {
+            border: 1px solid #dbe3ee;
+            border-radius: 16px;
+            padding: 20px;
+            margin: 24px 0;
+            background: linear-gradient(145deg, #f8fbff, #f1f5fa);
+        }
+
+        .order-title {
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 15px;
+        }
+
+        .order-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            margin: 10px 0;
+            color: #667085;
+        }
+
+        .order-row strong, .order-row span:last-child { color: #101828; text-align: right; }
+
+        .order-row.total {
+            border-top: 1px solid #dbe3ee;
+            padding-top: 14px;
+            margin-top: 14px;
+            font-size: 19px;
+            font-weight: bold;
+        }
+
+        .payment-method {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            border: 1px solid #dbe3ee;
+            border-radius: 13px;
+            padding: 16px;
+            margin: 10px 0;
+            cursor: pointer;
+            background: #fff;
+            transition: border-color .2s, background .2s, box-shadow .2s, transform .2s;
+        }
+
+        .payment-method:hover {
+            border-color: #98a2b3;
+            background: #f8fafc;
+            transform: translateY(-1px);
+        }
+
+        .payment-method:has(input:checked) { border-color: #2563eb; background: #eff6ff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .10); }
+
+        .payment-method input {
+            width: 18px;
+            height: 18px;
+            margin: 0;
+        }
+
+        .payment-method span {
+            font-weight: 500;
+            color: #344054;
+        }
+
+        .payment-section-title {
+            font-size: 17px;
+            font-weight: bold;
+            margin-top: 24px;
+            margin-bottom: 12px;
+        }
+
+        #paymentButton {
+            width: 100%;
+            margin-top: 24px;
+            min-height: 48px;
+            font-weight: 700;
+        }
+
+        #paymentMessage {
+            text-align: center;
+            margin-top: 15px;
+            min-height: 22px;
+            line-height: 1.45;
+        }
+
+        .payment-note { display: flex; gap: 8px; margin: 18px 0 0; color: #667085; font-size: 13px; line-height: 1.45; }
+
+        .back-link {
+            display: block;
+            text-align: center;
+            margin-top: 18px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="login-container">
+
+    <div class="gym-title">
+        <h1>U FITNESS GYM</h1>
+        <p>Member Portal</p>
+    </div>
+
+    <div class="login-card">
+
+        <h1 id="paymentTitle">Payment</h1>
+
+        <p class="subtitle" id="paymentSubtitle">
+            Review your membership before choosing a payment method.
+        </p>
+
+        <!-- ORDER SUMMARY -->
+        <div class="order-summary">
+
+            <div class="order-title" id="orderTitle">
+                Order Summary
+            </div>
+
+            <div class="order-row">
+                <span>Membership</span>
+                <strong id="planName">Membership Plan</strong>
+            </div>
+
+            <div class="order-row">
+                <span>Membership Fee</span>
+                <span>RM <span id="planPrice">0.00</span></span>
+            </div>
+
+            <div class="order-row">
+                <span>Registration Fee</span>
+                <span>RM <span id="registrationFee">60.00</span></span>
+            </div>
+
+            <div class="order-row total">
+                <span>Total</span>
+                <span>RM <span id="paymentAmount">0.00</span></span>
+            </div>
+
+        </div>
+
+        <!-- PAYMENT METHODS -->
+        <div class="payment-section-title" id="paymentMethodTitle">
+            Choose Payment Method
+        </div>
+
+        <label class="payment-method">
+            <input
+                type="radio"
+                name="paymentMethod"
+                value="HITPAY"
+                checked
+            >
+            <span>Online Payment</span>
+        </label>
+
+        
+
+
+        <button type="button" id="paymentButton">
+            Pay Now
+        </button>
+
+        <p id="paymentMessage" role="status"></p>
+        <div id="renewalConfirmation" hidden>
+            <p><strong>Payment verified.</strong> Review your renewal details above, then confirm to update your membership.</p>
+            <button type="button" id="confirmRenewalButton">Confirm Renewal</button>
+        </div>
+
+        <p class="payment-note" id="paymentNote">
+            <span aria-hidden="true">🔒</span>
+            <span>Payments are securely processed through HitPay. Membership remains pending admin approval after payment.</span>
+        </p>
+
+        <a class="back-link" href="register.html">
+            ← Back to Registration
+        </a>
+
+    </div>
+</div>
+
+<script>
+
+    const params =
+        new URLSearchParams(window.location.search);
+
+    const type =
+        params.get("type") || "registration";
+
+    const amountParam = params.get("amount");
+
+    const amount =
+        amountParam !== null && amountParam !== ""
+            ? Number(amountParam)
+            : params.get("type") === "renewal"
+                ? 70
+                : 0;
+
+    const plan =
+        params.get("plan") || "1 Week";
+
+
+    // ==========================================
+    // PAYMENT TYPE
+    // ==========================================
+
+    const isRenewal =
+        type === "renewal";
+
+    const renewalConfirmation = document.getElementById("renewalConfirmation");
+    const confirmRenewalButton = document.getElementById("confirmRenewalButton");
+
+    async function showRenewalConfirmation() {
+        if (!isRenewal) {
+            window.location.replace("dashboard.html");
+            return;
+        }
+        document.getElementById("paymentButton").hidden = true;
+        renewalConfirmation.hidden = false;
+        confirmRenewalButton.addEventListener("click", async () => {
+            confirmRenewalButton.disabled = true;
+            document.getElementById("paymentMessage").textContent = "Updating your membership...";
+            const form = new FormData();
+            form.set("action", "confirm-renewal");
+            form.set("requestId", params.get("requestId") || "");
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/member-app`, {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${sessionStorage.getItem("memberToken") || ""}` },
+                    body: form
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.error || result.message || "Unable to confirm renewal.");
+                document.getElementById("paymentMessage").textContent = result.message;
+                window.setTimeout(() => window.location.replace("dashboard.html"), 800);
+            } catch (error) {
+                document.getElementById("paymentMessage").textContent = error.message;
+                confirmRenewalButton.disabled = false;
+            }
+        }, { once: true });
+    }
+
+
+    // ==========================================
+    // CALCULATE PRICE
+    // ==========================================
+
+    const registrationFee =
+        isRenewal ? 0 : 60;
+
+    const planPrice =
+        isRenewal
+            ? amount
+            : Math.max(0, amount - registrationFee);
+
+
+    // ==========================================
+    // PAGE TITLE
+    // ==========================================
+
+    document.getElementById("paymentTitle").textContent =
+        isRenewal
+            ? "Renew Your Membership"
+            : "New Membership Payment";
+
+
+    document.getElementById("paymentSubtitle").textContent =
+        isRenewal
+            ? "Choose your plan and complete your renewal securely through HitPay."
+            : "Complete your new member registration payment securely through HitPay.";
+
+    document.getElementById("orderTitle").textContent =
+        isRenewal ? "Renewal Summary" : "New Membership Summary";
+
+    document.getElementById("paymentMethodTitle").textContent =
+        isRenewal ? "Choose Renewal Payment Method" : "Choose Payment Method";
+
+
+    // ==========================================
+    // ORDER SUMMARY
+    // ==========================================
+
+    document.getElementById("planName").textContent =
+        plan;
+
+    document.getElementById("planPrice").textContent =
+        planPrice.toFixed(2);
+
+
+    // Registration fee
+    // Only show it for NEW registration
+
+    const registrationFeeRow =
+        document.getElementById("registrationFee")
+            .closest(".order-row");
+
+    if (isRenewal) {
+
+        registrationFeeRow.style.display =
+            "none";
+
+        document.getElementById("paymentNote").lastElementChild.textContent =
+            "Your renewal payment is securely processed through HitPay. Your membership will be renewed after payment is confirmed.";
+
+    } else {
+
+        registrationFeeRow.style.display =
+            "flex";
+
+        document.getElementById("registrationFee").textContent =
+            registrationFee.toFixed(2);
+
+        document.getElementById("paymentNote").lastElementChild.textContent =
+            "Your new-member payment is securely processed through HitPay. Your registration will remain pending gym approval after payment.";
+    }
+
+
+    document.getElementById("paymentAmount").textContent =
+        amount.toFixed(2);
+
+
+   
+    document.getElementById("paymentButton")
+        .addEventListener("click", async () => {
+            const selected = document.querySelector(
+                'input[name="paymentMethod"][value="HITPAY"]'
+            );
+
+            const message = document.getElementById("paymentMessage");
+            const button = document.getElementById("paymentButton");
+
+            const params = new URLSearchParams(window.location.search);
+            const requestId = params.get("requestId");
+            const memberToken = sessionStorage.getItem("memberToken");
+
+            const workspace =
+                sessionStorage.getItem("workspace") ||
+                sessionStorage.getItem("memberWorkspace");
+
+            if (!selected) {
+                message.textContent = "HitPay is the only available payment method.";
+                message.style.color = "#b42318";
+                return;
+            }
+
+            if (!requestId || !memberToken) {
+                message.textContent =
+                    !requestId
+                        ? "No payment request was created. Return to registration and click Pay Now again."
+                        : "Your login session expired. Return to registration and sign in again.";
+                message.style.color = "#b42318";
+                return;
+            }
+
+            message.textContent =
+                "Redirecting to HitPay. Complete payment on the secure HitPay checkout page.";
+            message.style.color = "#344054";
+            button.disabled = true;
+            button.textContent = "Processing...";
+
+            try {
+                const form = new FormData();
+                form.set("action", "pay-membership");
+                form.set("requestId", requestId);
+                form.set("paymentMethod", selected.value);
+
+                const response = await fetch(
+                    `${API_BASE_URL}/api/member-app`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "Authorization": `Bearer ${memberToken}`,
+                            ...(workspace ? { "X-Workspace": workspace } : {})
+                        },
+                        body: form,
+                        signal: AbortSignal.timeout(130000)
+                    }
+                );
+
+                let result;
+
+                try {
+                    result = await response.json();
+                } catch {
+                    throw new Error(
+                        `Backend returned an invalid response (HTTP ${response.status}). Check the payment status before trying again.`
+                    );
+                }
+
+                if (
+                    result.paymentMethod === "HITPAY" &&
+                    result.checkoutUrl &&
+                    result.paymentStatus === "PENDING"
+                ) {
+                    message.textContent = "Redirecting to HitPay...";
+                    window.location.assign(result.checkoutUrl);
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error(
+                        result.error ||
+                        "Payment request failed. Check the payment status before retrying."
+                    );
+                }
+
+                if (result.paymentStatus === "PAID" &&
+                    result.success === true) {
+                    message.textContent =
+                        "Payment confirmed. Your membership is now active.";
+                    message.style.color = "#027a48";
+                    showRenewalConfirmation();
+                } else if (result.paymentStatus === "FAILED") {
+                    message.textContent =
+                        result.message ||
+                        "Payment was not approved. Check the terminal before trying again.";
+                    message.style.color = "#b42318";
+                } else {
+                    message.textContent =
+                        result.message ||
+                        "Payment status is still being confirmed. Please check your payment status before trying again.";
+                    message.style.color = "#b54708";
+                }
+            } catch (error) {
+                message.textContent =
+                    error.message ||
+                    "Unable to confirm payment. Check your payment status before retrying.";
+                message.style.color = "#b54708";
+            } finally {
+                button.disabled = false;
+                button.textContent = "Pay Now";
+            }
+        });
+
+// ==========================================
+// HITPAY RETURN VERIFICATION
+// ==========================================
+
+(async function checkHitPayReturn() {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get("paymentReturn") !== "hitpay") {
+        return;
+    }
+
+    const requestId = params.get("requestId");
+    const memberToken = sessionStorage.getItem("memberToken");
+    const workspace =
+        sessionStorage.getItem("workspace") ||
+        sessionStorage.getItem("memberWorkspace");
+
+    const message = document.getElementById("paymentMessage");
+    const button = document.getElementById("paymentButton");
+
+    if (!requestId || !memberToken) {
+        message.textContent =
+            "Please sign in again to verify your payment.";
+        message.style.color = "#b54708";
+        return;
+    }
+
+    button.disabled = true;
+    message.textContent = "Verifying your HitPay payment...";
+    message.style.color = "#344054";
+
+    try {
+        const form = new FormData();
+        form.set("action", "check-payment-status");
+        form.set("requestId", requestId);
+
+        const response = await fetch(
+            `${API_BASE_URL}/api/member-app`,
+            {
+                method: "POST",
+                headers: {
+                    "Authorization": `Bearer ${memberToken}`,
+                    ...(workspace ? { "X-Workspace": workspace } : {})
+                },
+                body: form,
+                signal: AbortSignal.timeout(30000)
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.error || "Unable to verify payment."
+            );
+        }
+
+        if (
+            result.paymentStatus === "PAID" &&
+            result.success === true
+        ) {
+            message.textContent = result.message;
+            message.style.color = "#027a48";
+
+            window.location.replace(`receipt.html?requestId=${encodeURIComponent(requestId)}&type=${encodeURIComponent(params.get("type") || "registration")}`);
+
+        } else {
+            message.textContent =
+                result.message ||
+                "Payment is not confirmed yet. Please check again later.";
+            message.style.color = "#b54708";
+            button.disabled = false;
+        }
+
+    } catch (error) {
+        message.textContent =
+            error.message ||
+            "Unable to verify payment. Please contact the administrator.";
+        message.style.color = "#b42318";
+        button.disabled = false;
+    }
+})();
+
+    // ==========================================
+    // BACK LINK
+    // ==========================================
+
+    const backLink =
+        document.querySelector(".back-link");
+
+
+    if (isRenewal) {
+
+        backLink.href =
+            "membership.html";
+
+        backLink.textContent =
+            "← Back to Membership";
+
+    } else {
+
+        backLink.href =
+            "register.html";
+
+        backLink.textContent =
+            "← Back to Registration";
+
+    }
+
+</script>
+
+<script src="js/config.js"></script>
+</body>
+</html>

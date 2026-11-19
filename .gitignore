@@ -50,6 +50,13 @@ app.*.map.json
 # Backend dependencies, credentials and local schema inspection
 backend/node_modules/
 backend/.env
+**/.env
+**/.env.*
+!.env.example
+**/*credentials*.json
+**/*service-account*.json
+**/*.pem
+**/*.key
 backend/schema.json
 backend/uploads/
 

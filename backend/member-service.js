@@ -391,10 +391,16 @@ export class MemberService {
       if (!identity.staffId || paymentRequest.staffId !== identity.staffId) throw new ApiError(403, 'You cannot confirm this renewal.');
       const payment = await this.repo.paymentTransactionByRequest(requestId);
       if (!payment || payment.paymentStatus !== 'PAID') throw new ApiError(400, 'Payment has not been verified yet.');
-      const activated = await this.repo.activatePaidRenewal(requestId);
-      if (!activated) {
-        const latest = await this.repo.paymentRequestForHitPay(requestId);
-        if (latest?.status !== 'APPROVED') throw new ApiError(409, 'This renewal has already been processed or needs reconciliation.');
+      const receipt = await this.saveImage(form.get('receipt'));
+      try {
+        const activated = await this.repo.activatePaidRenewal(requestId, receipt);
+        if (!activated) {
+          const latest = await this.repo.paymentRequestForHitPay(requestId);
+          if (latest?.status !== 'APPROVED') throw new ApiError(409, 'This renewal has already been processed or needs reconciliation.');
+        }
+      } catch (error) {
+        await this.removeImages([receipt]);
+        throw error;
       }
       return { success: true, requestId, paymentStatus: 'PAID', message: 'Renewal confirmed and membership updated.' };
     }
@@ -601,15 +607,17 @@ if (action === 'verify-otp') {
       if (requestId !== identity.requestId) throw new ApiError(403, 'You cannot update this registration.');
       const payment = await this.repo.paymentTransactionByRequest(requestId);
       if (!payment || payment.paymentStatus !== 'PAID') throw new ApiError(400, 'Payment has not been confirmed yet.');
-      const photo = await this.preparePhoto(form.get('photo'));
+      // The profile photo was already submitted during registration. The
+      // receipt page only needs to collect the payment receipt.
+      const photo = await this.preparePhoto(form.get('photo'), false);
       const receipt = await this.saveImage(form.get('receipt'));
       try {
         await this.repo.transaction(async (repo) => {
-          await repo.savePhoto(photo);
-          await repo.completeRegistration(requestId, photo.storageKey, receipt);
+          if (photo) await repo.savePhoto(photo);
+          await repo.completeRegistration(requestId, photo?.storageKey ?? null, receipt);
         });
       } catch (error) {
-        await this.removeImages([photo.storageKey, receipt]);
+        await this.removeImages([photo?.storageKey, receipt]);
         throw error;
       }
       return { ok: true, status: 'PENDING', message: 'Registration submitted for gym approval.' };
@@ -820,7 +828,7 @@ if (action === 'verify-otp') {
               purpose: `Gym membership - ${paymentRequest.planName}`,
               reference_number: invoiceNo,
               redirect_url:
-                `${this.hitPayClient.returnUrl}?requestId=${encodeURIComponent(requestId)}&paymentReturn=hitpay`
+                `${this.hitPayClient.returnUrl}?requestId=${encodeURIComponent(requestId)}&paymentReturn=hitpay&type=${paymentRequest.kind === 'RENEW' ? 'renewal' : 'registration'}`
             });
 
           if (!hitPayResponse?.id || !hitPayResponse?.url) {

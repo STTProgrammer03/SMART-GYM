@@ -562,7 +562,7 @@
             message.textContent = result.message;
             message.style.color = "#027a48";
 
-            showRenewalConfirmation();
+            window.location.replace(`receipt.html?requestId=${encodeURIComponent(requestId)}&type=${encodeURIComponent(params.get("type") || "registration")}`);
 
         } else {
             message.textContent =

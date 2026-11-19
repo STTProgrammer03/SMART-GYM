@@ -1,7 +1,7 @@
 ﻿import axios from 'axios';
 
 const DEFAULT_TERMINAL_URL =
-  process.env.NEXGO_TERMINAL_URL || 'http://192.168.2.193:33898/';
+  process.env.NEXGO_TERMINAL_URL || 'http://192.168.2.102:33898/';
 
 function crc16(hex) {
   let crc = 0;
@@ -287,6 +287,174 @@ export function buildSaleMessage(amountCents, invoice) {
     '00' + '0C01' + '0B01' + 'A1' + '00' + length + payload;
 
   return '02' + data + crc16(data) + '03';
+}
+
+// Build an NDPS Void request for the original Sale transaction.
+// The original Sale is identified by its ECR invoice number (C013) and amount (C001).
+export function buildVoidMessage(amountCents, invoice) {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    throw new Error('Payment amount must be a positive integer in cents.');
+  }
+
+  if (!/^[A-Za-z0-9]{1,12}$/.test(invoice)) {
+    throw new Error('Invoice must contain 1–12 ASCII letters or digits.');
+  }
+
+  const amount = String(amountCents).padStart(12, '0');
+  const invoiceBytes = Buffer.from(invoice, 'ascii');
+  const invoiceHex = invoiceBytes.toString('hex').toUpperCase();
+
+  const payload =
+    'C0010006' +
+    amount +
+    'C013' +
+    invoiceBytes.length.toString(16).padStart(4, '0').toUpperCase() +
+    invoiceHex;
+
+  const length = Buffer.from(payload, 'hex')
+    .length.toString(16).padStart(4, '0').toUpperCase();
+
+  const data =
+    '00' + '0C01' + '0B01' + 'A2' + '00' + length + payload;
+
+  return '02' + data + crc16(data) + '03';
+}
+
+export function parseVoidResponse(
+  rawResponse,
+  expectedAmountCents,
+  expectedInvoice,
+  expectedTerminalInvoiceHex
+) {
+  const parsed = parseTerminalResponse(rawResponse);
+
+  if (!parsed.success) {
+    return { ...parsed, voidConfirmed: false };
+  }
+
+  if (parsed.commandId !== 'A2') {
+    return {
+      ...parsed,
+      voidConfirmed: false,
+      message: 'Unexpected terminal response command for Void.'
+    };
+  }
+
+  if (!Number.isSafeInteger(expectedAmountCents) || expectedAmountCents <= 0) {
+    return {
+      ...parsed,
+      voidConfirmed: false,
+      message: 'Expected Void amount is invalid.'
+    };
+  }
+
+  if (!/^[A-Za-z0-9]{1,12}$/.test(expectedInvoice)) {
+    return {
+      ...parsed,
+      voidConfirmed: false,
+      message: 'Expected Void invoice is invalid.'
+    };
+  }
+
+  if (!/^[0-9A-F]{6}$/.test(expectedTerminalInvoiceHex)) {
+    return {
+      ...parsed,
+      voidConfirmed: false,
+      message: 'Expected Terminal Invoice is invalid.'
+    };
+  }
+
+  const response = String(rawResponse).trim().replace(/\s+/g, '').toUpperCase();
+  const bytes = Buffer.from(response, 'hex');
+  const dataLength = bytes.readUInt16BE(8);
+  const data = bytes.subarray(10, 10 + dataLength);
+  const fields = {};
+  let offset = 0;
+
+  while (offset < data.length) {
+    if (offset + 4 > data.length) {
+      return { ...parsed, voidConfirmed: false, message: 'Malformed Void response TLV.' };
+    }
+    const tag = data.subarray(offset, offset + 2).toString('hex').toUpperCase();
+    const length = data.readUInt16BE(offset + 2);
+    offset += 4;
+    if (offset + length > data.length) {
+      return { ...parsed, voidConfirmed: false, message: 'Invalid Void response TLV length.' };
+    }
+    fields[tag] = data.subarray(offset, offset + length);
+    offset += length;
+  }
+
+  const amountField = fields.C001;
+  const terminalInvoiceField = fields.C004;
+  const amountText = amountField?.toString('hex').toUpperCase();
+  const terminalInvoiceHex = terminalInvoiceField?.toString('hex').toUpperCase();
+
+  if (amountText !== String(expectedAmountCents).padStart(12, '0')) {
+    return { ...parsed, voidConfirmed: false, message: 'Voided amount does not match the original Sale.' };
+  }
+
+  if (terminalInvoiceHex !== expectedTerminalInvoiceHex) {
+    return {
+      ...parsed,
+      voidConfirmed: false,
+      message: 'Terminal Invoice does not match the original Sale.'
+    };
+  }
+
+  return {
+    ...parsed,
+    voidConfirmed: true,
+    amountCents: expectedAmountCents,
+    invoice: expectedInvoice,
+    terminalInvoiceHex,
+    message: 'Terminal reported a successful Void for the original Sale.'
+  };
+}
+
+export async function sendVoidToTerminal(
+  amountCents,
+  invoice,
+  expectedTerminalInvoiceHex,
+  terminalUrl = DEFAULT_TERMINAL_URL
+) {
+  const message = buildVoidMessage(amountCents, invoice);
+
+  console.log('[NEXGO VOID DEBUG] Request:', message);
+
+  try {
+    const response = await axios.post(terminalUrl, message, {
+      headers: { 'Content-Type': 'text/plain' },
+      timeout: 120000,
+      responseType: 'text'
+    });
+
+    const rawResponse = String(response.data).trim();
+    console.log('[NEXGO VOID DEBUG] HTTP status:', response.status);
+    console.log('[NEXGO VOID DEBUG] Raw response:', JSON.stringify(rawResponse));
+
+    const parsed = parseVoidResponse(
+      rawResponse,
+      amountCents,
+      invoice,
+      expectedTerminalInvoiceHex
+    );
+    return {
+      httpStatus: response.status,
+      request: message,
+      response: rawResponse,
+      parsed,
+      voidConfirmed: parsed.voidConfirmed === true
+    };
+  } catch (error) {
+    console.error('[NEXGO VOID ERROR]', {
+      code: error.code ?? null,
+      message: String(error.message ?? 'Unknown error').slice(0, 300),
+      httpStatus: error.response?.status ?? null,
+      timeoutMs: 120000
+    });
+    throw error;
+  }
 }
 
 export async function sendSaleToTerminal(

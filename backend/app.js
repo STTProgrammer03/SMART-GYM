@@ -10,6 +10,7 @@ export function createApp({
   members,
   testTerminalConnection,
   sendSaleToTerminal,
+  sendVoidToTerminal,
   nexgoUatEnabled,
   nexgoMaxTestAmountCents
 }) {
@@ -49,7 +50,7 @@ export function createApp({
       const uatEnabled = nexgoUatEnabled === true;
 const maxAmountCents = nexgoMaxTestAmountCents;
 
-      if (!uatEnabled || !Number.isInteger(maxAmountCents) || maxAmountCents !== 10) {
+      if (!uatEnabled || !Number.isInteger(maxAmountCents) || maxAmountCents < 10) {
         return send(403, {
           success: false,
           message: 'NEXGO UAT test endpoint is disabled or misconfigured.'
@@ -109,6 +110,113 @@ const maxAmountCents = nexgoMaxTestAmountCents;
         return send(502, {
           success: false,
           message: 'Unable to complete the NEXGO UAT Sale request.'
+        });
+      }
+    }
+    if (path === '/api/nexgo/void-test' && request.method === 'POST') {
+      const isLocalRequest =
+        request.socket.remoteAddress === '127.0.0.1' ||
+        request.socket.remoteAddress === '::1' ||
+        request.socket.remoteAddress === '::ffff:127.0.0.1';
+
+      if (!isLocalRequest) {
+        return send(403, {
+          success: false,
+          message: 'UAT Void testing is allowed only from this PC.'
+        });
+      }
+
+      const uatEnabled = nexgoUatEnabled === true;
+      const maxAmountCents = nexgoMaxTestAmountCents;
+
+      if (
+        !uatEnabled ||
+        !Number.isInteger(maxAmountCents) ||
+        maxAmountCents !== 7000
+      ) {
+        return send(403, {
+          success: false,
+          message: 'NEXGO UAT test endpoint is disabled or misconfigured.'
+        });
+      }
+
+      try {
+        const chunks = [];
+        let size = 0;
+
+        for await (const chunk of request) {
+          size += chunk.length;
+
+          if (size > 2048) {
+            return send(413, {
+              success: false,
+              message: 'Request is too large.'
+            });
+          }
+
+          chunks.push(chunk);
+        }
+
+        let body;
+
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          return send(400, {
+            success: false,
+            message: 'Invalid JSON request.'
+          });
+        }
+
+        if (body.amountCents !== 7000) {
+          return send(400, {
+            success: false,
+            message: 'UAT test amount must be exactly RM70.00.'
+          });
+        }
+
+        const invoice = String(body.invoice ?? '').trim();
+
+        if (!/^[A-Za-z0-9]{1,12}$/.test(invoice)) {
+          return send(400, {
+            success: false,
+            message: 'Original ECR invoice must contain 1–12 letters or digits.'
+          });
+        }
+
+        const expectedTerminalInvoiceHex = String(
+          body.expectedTerminalInvoiceHex ?? ''
+        ).trim().toUpperCase();
+
+        if (!/^[0-9A-F]{6}$/.test(expectedTerminalInvoiceHex)) {
+          return send(400, {
+            success: false,
+            message: 'Expected Terminal Invoice must be exactly 3 response bytes in hexadecimal.'
+          });
+        }
+
+        const result = await sendVoidToTerminal(
+          7000,
+          invoice,
+          expectedTerminalInvoiceHex
+        );
+
+        return send(200, {
+          success: result.voidConfirmed === true,
+          message: result.voidConfirmed === true
+            ? 'Terminal reported an approved Void response. Verify transaction details before further use.'
+            : 'Void is not confirmed. Check the terminal response.',
+          invoice,
+          terminal: result.parsed,
+          request: result.request,
+          rawResponse: result.response
+        });
+      } catch (error) {
+        console.error('NEXGO UAT Void failed:', error.code ?? error.message);
+
+        return send(502, {
+          success: false,
+          message: 'Unable to complete the NEXGO UAT Void request.'
         });
       }
     }

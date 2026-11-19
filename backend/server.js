@@ -16,7 +16,8 @@ import { createHitPayClient } from './hitpay.js';
 import { resolve } from 'node:path';
 import {
   testTerminalConnection,
-  sendSaleToTerminal
+  sendSaleToTerminal,
+  sendVoidToTerminal
 } from './nexgo-ecr.js';
 
 let pool;
@@ -33,6 +34,12 @@ try {
     config = serverConfig(env);
     otp = otpConfig(env);
     hitpay = hitPayConfig(env);
+    console.log("[HITPAY CONFIG CHECK]", {
+      environment: hitpay.environment,
+      baseUrl: hitpay.baseUrl,
+      apiKeyLoaded: Boolean(hitpay.apiKey),
+      webhookSaltLoaded: Boolean(hitpay.webhookSalt)
+    });
     hitPayClient = hitpay.apiKey
       ? createHitPayClient(hitpay)
       : null;
@@ -67,6 +74,13 @@ try {
 
       sendSaleToTerminal: (amountCents, invoice) =>
         sendSaleToTerminal(amountCents, invoice, nexgo.terminalUrl),
+      sendVoidToTerminal: (amountCents, invoice, expectedTerminalInvoiceHex) =>
+        sendVoidToTerminal(
+          amountCents,
+          invoice,
+          expectedTerminalInvoiceHex,
+          nexgo.terminalUrl
+        ),
       nexgoUatEnabled: env.NEXGO_UAT_ENABLED === 'true',
       nexgoMaxTestAmountCents: Number(env.NEXGO_MAX_TEST_AMOUNT_CENTS),
 

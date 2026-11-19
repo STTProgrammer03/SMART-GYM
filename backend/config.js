@@ -87,6 +87,6 @@ export function hitPayConfig(env) {
 export function nexgoConfig(env) {
   return {
     terminalUrl: env.NEXGO_TERMINAL_URL?.trim()
-      || 'http://192.168.2.193:33898/'
+      || 'http://192.168.2.102:33898/'
   };
 }
