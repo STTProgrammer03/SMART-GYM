@@ -511,7 +511,11 @@
             message.textContent = result.message;
             message.style.color = "#027a48";
 
-            window.location.replace(`receipt.html?requestId=${encodeURIComponent(requestId)}&type=${encodeURIComponent(params.get("type") || "registration")}`);
+            if (params.get("type") === "renewal") {
+                showRenewalConfirmation();
+            } else {
+                window.location.replace(`receipt.html?requestId=${encodeURIComponent(requestId)}&type=${encodeURIComponent(params.get("type") || "registration")}`);
+            }
 
         } else {
             message.textContent =
