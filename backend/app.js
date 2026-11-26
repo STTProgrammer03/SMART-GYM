@@ -12,7 +12,8 @@ export function createApp({
   sendSaleToTerminal,
   sendVoidToTerminal,
   nexgoUatEnabled,
-  nexgoMaxTestAmountCents
+  nexgoMaxTestAmountCents,
+  controlledHitPayTest = { enabled: false }
 }) {
   return createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -35,6 +36,11 @@ export function createApp({
       return response.end();
     }
     const path = new URL(request.url, 'http://localhost').pathname;
+    if (controlledHitPayTest.enabled && [
+      '/api/nexgo/sale-test', '/api/nexgo/void-test', '/api/nexgo/echo'
+    ].includes(path)) {
+      return send(403, { success: false, message: 'NEXGO is disabled during the controlled HitPay test.' });
+    }
         if (path === '/api/nexgo/sale-test' && request.method === 'POST') {
                 const isLocalRequest =
         request.socket.remoteAddress === '127.0.0.1' ||

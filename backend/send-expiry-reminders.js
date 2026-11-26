@@ -6,6 +6,14 @@ import { sendWhatsAppMessage } from './whatsapp.js';
 const env = loadEnvironment();
 const workspace = 'legacy-workspace';
 const dryRun = process.argv.includes('--dry-run');
+
+export function assertReminderJobAllowed(environment) {
+  if (environment.CONTROLLED_HITPAY_TEST_MODE === 'true') {
+    throw new Error('Refusing to run expiry reminders while CONTROLLED_HITPAY_TEST_MODE is active.');
+  }
+}
+
+assertReminderJobAllowed(env);
 const pool = createDatabase(databaseConfig(env));
 const normalizePhone = (phone) => /^01\d{8,9}$/.test(String(phone)) ? `6${phone}` : String(phone);
 

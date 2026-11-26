@@ -20,7 +20,7 @@
         <div class="gym-title"><h1>SMART GYM</h1><p>Member Portal</p></div>
         <div class="login-card">
             <h1>New Member</h1>
-            <p class="subtitle">Verify your WhatsApp number and choose a membership plan.</p>
+            <p class="subtitle">Verify your email address and choose a membership plan.</p>
             <form id="registerForm">
                 <div class="gym-selection">
                     <label for="gymSearch">Choose Your Gym</label>
@@ -34,12 +34,14 @@
                 <input type="text" id="fullName" autocomplete="name" maxlength="256" placeholder="Enter your full name" required>
                 <label for="phone">WhatsApp Number</label>
                 <input type="tel" id="phone" autocomplete="tel" maxlength="64" placeholder="e.g. 01XXXXXXXX or 601XXXXXXXXX" required>
-                <div style="display:none">
-                    <button type="button" id="sendOtpButton">Get WhatsApp OTP</button>
+                <label for="email">Email Address</label>
+                <input type="email" id="email" autocomplete="email" maxlength="320" placeholder="Enter your email address" required>
+                <div class="email-otp-section">
+                    <button type="button" id="sendOtpButton">Get Email OTP</button>
                     <p id="otpMessage" role="status" aria-live="polite"></p>
-                    <label for="otp">WhatsApp OTP</label>
+                    <label for="otp">Email OTP</label>
                     <input type="text" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code">
-                    <button type="button" id="verifyOtpButton">Verify Number</button>
+                    <button type="button" id="verifyOtpButton">Verify Email</button>
                 </div>
                 <label for="photo">Profile Photo</label>
                 <input type="file" id="photo" accept="image/jpeg,image/png,image/webp" required>

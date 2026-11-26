@@ -366,6 +366,9 @@ async createPaymentTransaction({
         r.id,
         r.kind,
         r.staff_id AS staffId,
+        COALESCE(s.employee_no, r.id) AS memberId,
+        COALESCE(s.full_name, r.full_name) AS customerName,
+        r.email,
         r.workspace_id AS workspaceId,
         r.plan_id AS planId,
         r.status,
@@ -375,6 +378,7 @@ async createPaymentTransaction({
           CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END
           AS amountCents
       FROM dbo.member_app_requests r
+      LEFT JOIN dbo.isapi_staff s ON s.id = r.staff_id AND s.workspace_id = r.workspace_id
       INNER JOIN dbo.membership_plans p
         ON p.id = r.plan_id
        AND p.workspace_id = r.workspace_id
@@ -396,6 +400,9 @@ async createPaymentTransaction({
         r.id,
         r.kind,
         r.staff_id AS staffId,
+        COALESCE(s.employee_no, r.id) AS memberId,
+        COALESCE(s.full_name, r.full_name) AS customerName,
+        r.email,
         r.workspace_id AS workspaceId,
         r.plan_id AS planId,
         r.status,
@@ -405,6 +412,7 @@ async createPaymentTransaction({
           CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END
           AS amountCents
       FROM dbo.member_app_requests r
+      LEFT JOIN dbo.isapi_staff s ON s.id = r.staff_id AND s.workspace_id = r.workspace_id
       INNER JOIN dbo.membership_plans p
         ON p.id = r.plan_id
        AND p.workspace_id = r.workspace_id

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseConfig } from './config.js';
+import { controlledHitPayTestConfig, databaseConfig, hitPayConfig, localLiveDevelopmentConfig } from './config.js';
 import { createApp } from './app.js';
 import { MemberService } from './member-service.js';
 
@@ -8,6 +8,68 @@ const env = {
   DB_SERVER: 'sql.example.test', DB_PORT: '1434', DB_USER: 'test',
   DB_PASSWORD: 'test-secret', DB_DATABASE: 'test-db',
 };
+
+test('controlled HitPay test mode is development-only, Sandbox-only and allowlisted', () => {
+  const sandbox = hitPayConfig({ HITPAY_ENV: 'sandbox' });
+  assert.deepEqual(
+    controlledHitPayTestConfig({ CONTROLLED_HITPAY_TEST_MODE: 'false' }, sandbox),
+    { enabled: false },
+  );
+  assert.throws(() => controlledHitPayTestConfig({
+    NODE_ENV: 'production', HITPAY_ENV: 'sandbox', CONTROLLED_HITPAY_TEST_MODE: 'true',
+    CONTROLLED_TEST_MEMBER_ID: 'TEST01',
+  }, sandbox), /NODE_ENV=development/);
+  assert.throws(() => controlledHitPayTestConfig({
+    NODE_ENV: 'development', HITPAY_ENV: 'production', CONTROLLED_HITPAY_TEST_MODE: 'true',
+    CONTROLLED_TEST_MEMBER_ID: 'TEST01',
+  }, hitPayConfig({ HITPAY_ENV: 'production' })), /Sandbox environment/);
+  assert.throws(() => controlledHitPayTestConfig({
+    NODE_ENV: 'development', HITPAY_ENV: 'sandbox', CONTROLLED_HITPAY_TEST_MODE: 'true',
+  }, sandbox), /CONTROLLED_TEST_MEMBER_ID/);
+  assert.deepEqual(controlledHitPayTestConfig({
+    NODE_ENV: 'development', HITPAY_ENV: 'sandbox', CONTROLLED_HITPAY_TEST_MODE: 'true',
+    CONTROLLED_TEST_MEMBER_ID: 'TEST01',
+  }, sandbox), { enabled: true, memberId: 'TEST01' });
+});
+
+test('live GymACM guard remains enforced unless explicitly overridden by the process', () => {
+  assert.throws(() => databaseConfig({
+    ...env, DB_SERVER: '192.168.10.3', DB_DATABASE: 'GymACM', ALLOW_LIVE_DATABASE: 'false',
+  }), /Refusing local connection to the live GymACM database/);
+  assert.doesNotThrow(() => databaseConfig({
+    ...env, DB_SERVER: '192.168.10.3', DB_DATABASE: 'GymACM', ALLOW_LIVE_DATABASE: 'true',
+  }));
+});
+
+test('local live approval is development-only and explicit', () => {
+  const live = { ...env, DB_SERVER: '192.168.10.3', DB_DATABASE: 'GymACM' };
+  assert.deepEqual(localLiveDevelopmentConfig(live), { enabled: false, liveDatabase: true });
+  assert.throws(() => databaseConfig({ ...live, NODE_ENV: 'development' }), /Refusing local connection/);
+  assert.throws(() => databaseConfig({ ...live, LOCAL_LIVE_DATABASE_APPROVED: 'true' }), /Refusing local connection/);
+  assert.doesNotThrow(() => databaseConfig({
+    ...live, NODE_ENV: 'development', LOCAL_LIVE_DATABASE_APPROVED: 'true',
+  }));
+  assert.doesNotThrow(() => databaseConfig({ ...live, ALLOW_LIVE_DATABASE: 'true' }));
+});
+
+test('controlled mode blocks all NEXGO test routes before terminal calls', async (t) => {
+  let terminalCalls = 0;
+  const server = createApp({
+    origins: [],
+    controlledHitPayTest: { enabled: true },
+    testTerminalConnection: async () => { terminalCalls++; },
+    sendSaleToTerminal: async () => { terminalCalls++; },
+    sendVoidToTerminal: async () => { terminalCalls++; },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  for (const path of ['/api/nexgo/sale-test', '/api/nexgo/void-test', '/api/nexgo/echo']) {
+    const response = await fetch(`${url}${path}`, { method: 'POST' });
+    assert.equal(response.status, 403);
+  }
+  assert.equal(terminalCalls, 0);
+});
 
 test('missing password stops setup without exposing credentials', () => {
   assert.throws(() => databaseConfig({ ...env, DB_PASSWORD: '' }), /Set DB_PASSWORD/);

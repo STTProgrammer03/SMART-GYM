@@ -74,6 +74,46 @@ async staffByPhone(phone) {
   return rows.length === 1 ? rows[0] : null;
 }
 
+  async staffByEmail(email) {
+    const rows = await this.query(`SELECT TOP (2) s.id, s.employee_no AS memberId,
+      s.full_name AS name, s.whatsapp_number AS phone, s.email,
+      CONVERT(varchar(10), p.birth_date, 23) AS birthDate,
+      COALESCE(p.photo_key,s.photo_key) AS photoKey, COALESCE(p.push_enabled,1) AS pushEnabled
+      FROM dbo.isapi_staff s LEFT JOIN dbo.member_app_profiles p ON p.staff_id=s.id
+      WHERE s.workspace_id=@workspace AND s.is_active=1 AND s.person_type='MEMBER' AND LOWER(s.email)=LOWER(@email)`, { email });
+    return rows.length === 1 ? rows[0] : null;
+  }
+
+  async staffByEmailGlobal(email) {
+    return this.queryGlobal(`SELECT TOP (2) s.id, s.employee_no AS memberId,
+      s.full_name AS name, s.whatsapp_number AS phone, s.email,
+      s.workspace_id AS workspaceId,
+      CONVERT(varchar(10), p.birth_date, 23) AS birthDate,
+      COALESCE(p.photo_key,s.photo_key) AS photoKey, COALESCE(p.push_enabled,1) AS pushEnabled
+      FROM dbo.isapi_staff s LEFT JOIN dbo.member_app_profiles p ON p.staff_id=s.id
+      WHERE s.is_active=1 AND s.person_type='MEMBER'
+        AND LOWER(LTRIM(RTRIM(s.email)))=LOWER(LTRIM(RTRIM(@email)))`, { email });
+  }
+
+  async queryGlobal(text, parameters = {}) {
+    const request = new sql.Request(this.connection);
+    for (const [name, value] of Object.entries(parameters)) {
+      request.input(name, Buffer.isBuffer(value) ? sql.VarBinary(sql.MAX) : value instanceof Date ? sql.DateTime2 :
+        typeof value === 'boolean' ? sql.Bit : Number.isInteger(value) ? sql.Int : sql.NVarChar(sql.MAX), value);
+    }
+    return (await request.query(text)).recordset ?? [];
+  }
+
+  async registrationEmailExistsGlobal(email) {
+    const rows = await this.queryGlobal(`SELECT TOP (1) id FROM dbo.isapi_staff
+      WHERE person_type='MEMBER' AND is_active=1
+        AND LOWER(LTRIM(RTRIM(email)))=LOWER(LTRIM(RTRIM(@email)))
+      UNION ALL SELECT TOP (1) id FROM dbo.member_app_requests
+      WHERE kind='REGISTER' AND status IN ('PENDING','PROCESSING','APPROVED')
+        AND LOWER(LTRIM(RTRIM(email)))=LOWER(LTRIM(RTRIM(@email)))`, { email });
+    return rows.length > 0;
+  }
+
   async application(id) {
     return (await this.query(`SELECT id, staff_id AS staffId, full_name AS name,
       phone, email, photo_key AS photoKey, status FROM dbo.member_app_requests
@@ -90,11 +130,26 @@ async staffByPhone(phone) {
       AND (phone=@phone OR phone='0'+SUBSTRING(@phone,3,50))`, { phone })).length > 0;
   }
 
+  async registrationExistsByEmail(email) {
+    return (await this.query(`SELECT TOP (1) id FROM dbo.isapi_staff
+      WHERE workspace_id=@workspace AND person_type='MEMBER' AND LOWER(email)=LOWER(@email)
+      UNION ALL SELECT TOP (1) id FROM dbo.member_app_requests
+      WHERE workspace_id=@workspace AND kind='REGISTER' AND status IN ('PENDING','PROCESSING','APPROVED')
+      AND LOWER(email)=LOWER(@email)`, { email })).length > 0;
+  }
+
   async applicationByPhone(phone) {
     const rows = await this.query(`SELECT TOP (2) id, staff_id AS staffId,
       full_name AS name, phone, photo_key AS photoKey, status
       FROM dbo.member_app_requests WHERE workspace_id=@workspace AND kind='REGISTER'
       AND status IN ('PENDING','PROCESSING') AND (phone=@phone OR phone='0'+SUBSTRING(@phone,3,50))`, { phone });
+    return rows.length === 1 ? rows[0] : null;
+  }
+
+  async applicationByEmail(email) {
+    const rows = await this.query(`SELECT TOP (2) id, staff_id AS staffId, full_name AS name, phone, email, photo_key AS photoKey, status
+      FROM dbo.member_app_requests WHERE workspace_id=@workspace AND kind='REGISTER'
+      AND status IN ('PENDING','PROCESSING') AND LOWER(email)=LOWER(@email)`, { email });
     return rows.length === 1 ? rows[0] : null;
   }
 
@@ -198,7 +253,13 @@ async staffByPhone(phone) {
         AND (whatsapp_number=@phone OR whatsapp_number='0'+SUBSTRING(@phone,3,50)))
         OR EXISTS (SELECT 1 FROM dbo.member_app_requests WITH (UPDLOCK,HOLDLOCK)
         WHERE workspace_id=@workspace AND kind='REGISTER' AND status IN ('PENDING','PROCESSING','APPROVED')
-        AND (phone=@phone OR phone='0'+SUBSTRING(@phone,3,50)))
+         AND (phone=@phone OR phone='0'+SUBSTRING(@phone,3,50)))
+        OR EXISTS (SELECT 1 FROM dbo.isapi_staff WITH (UPDLOCK,HOLDLOCK)
+         WHERE person_type='MEMBER' AND is_active=1
+         AND LOWER(LTRIM(RTRIM(email)))=LOWER(LTRIM(RTRIM(@email))))
+        OR EXISTS (SELECT 1 FROM dbo.member_app_requests WITH (UPDLOCK,HOLDLOCK)
+         WHERE kind='REGISTER' AND status IN ('PENDING','PROCESSING','APPROVED')
+         AND LOWER(LTRIM(RTRIM(email)))=LOWER(LTRIM(RTRIM(@email))))
         THROW 50003, 'Registration already exists', 1;
         INSERT INTO dbo.member_app_requests
         (id,kind,staff_id,full_name,phone,email,plan_id,photo_key,receipt_key,status,created_at,updated_at,workspace_id)
@@ -370,6 +431,9 @@ async createPaymentTransaction({
         r.id,
         r.kind,
         r.staff_id AS staffId,
+        COALESCE(s.employee_no, r.id) AS memberId,
+        COALESCE(s.full_name, r.full_name) AS customerName,
+        CASE WHEN r.kind = 'RENEW' THEN s.email ELSE r.email END AS email,
         r.workspace_id AS workspaceId,
         r.plan_id AS planId,
         r.status,
@@ -379,6 +443,7 @@ async createPaymentTransaction({
           CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END
           AS amountCents
       FROM dbo.member_app_requests r
+      LEFT JOIN dbo.isapi_staff s ON s.id = r.staff_id AND s.workspace_id = r.workspace_id
       INNER JOIN dbo.membership_plans p
         ON p.id = r.plan_id
        AND p.workspace_id = r.workspace_id
@@ -400,6 +465,9 @@ async createPaymentTransaction({
         r.id,
         r.kind,
         r.staff_id AS staffId,
+        COALESCE(s.employee_no, r.id) AS memberId,
+        COALESCE(s.full_name, r.full_name) AS customerName,
+        CASE WHEN r.kind = 'RENEW' THEN s.email ELSE r.email END AS email,
         r.workspace_id AS workspaceId,
         r.plan_id AS planId,
         r.status,
@@ -409,6 +477,7 @@ async createPaymentTransaction({
           CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END
           AS amountCents
       FROM dbo.member_app_requests r
+      LEFT JOIN dbo.isapi_staff s ON s.id = r.staff_id AND s.workspace_id = r.workspace_id
       INNER JOIN dbo.membership_plans p
         ON p.id = r.plan_id
        AND p.workspace_id = r.workspace_id
@@ -571,6 +640,41 @@ async createPaymentTransaction({
     });
 
     return rows[0] ?? null;
+  }
+
+  async claimPaymentEmailNotification(invoiceNo, notificationType = 'PAYMENT_SUCCESS') {
+    const rows = await this.query(`
+      SET XACT_ABORT ON;
+      BEGIN TRANSACTION;
+      IF NOT EXISTS (SELECT 1 FROM dbo.member_payment_email_notifications WITH (UPDLOCK, HOLDLOCK)
+        WHERE workspace_id=@workspace AND invoice_no=@invoiceNo AND notification_type=@notificationType)
+      INSERT INTO dbo.member_payment_email_notifications
+        (workspace_id, invoice_no, notification_type, status, attempts, created_at, updated_at)
+      VALUES (@workspace, @invoiceNo, @notificationType, 'PENDING', 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+      UPDATE dbo.member_payment_email_notifications
+      SET status='SENDING', attempts=attempts+1, last_error=NULL,
+          sent_at=NULL, updated_at=SYSUTCDATETIME()
+      OUTPUT CAST(1 AS bit) AS claimed
+      WHERE workspace_id=@workspace AND invoice_no=@invoiceNo AND notification_type=@notificationType
+        AND (
+          (status IN ('PENDING','FAILED') AND created_at >= DATEADD(hour,-24,SYSUTCDATETIME()))
+          OR (status='SENDING'
+              AND updated_at < DATEADD(minute,-15,SYSUTCDATETIME())
+              AND updated_at >= DATEADD(hour,-24,SYSUTCDATETIME()))
+        );
+      COMMIT TRANSACTION;
+    `, { invoiceNo, notificationType });
+    return rows[0]?.claimed === true;
+  }
+
+  async completePaymentEmailNotification(invoiceNo, notificationType, status, errorMessage = null) {
+    await this.query(`
+      UPDATE dbo.member_payment_email_notifications
+      SET status=@status, last_error=@errorMessage,
+          sent_at=CASE WHEN @status='SENT' THEN SYSUTCDATETIME() ELSE sent_at END,
+          updated_at=SYSUTCDATETIME()
+      WHERE workspace_id=@workspace AND invoice_no=@invoiceNo AND notification_type=@notificationType;
+    `, { invoiceNo, notificationType, status, errorMessage });
   }
 
   async activatePaidRenewal(requestId, receiptKey) {

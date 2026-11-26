@@ -26,11 +26,26 @@ function boolean(value, name, fallback) {
   throw new Error(`${name} must be true or false.`);
 }
 
+export function localLiveDevelopmentConfig(env) {
+  const liveDatabase = env.DB_SERVER?.trim() === '192.168.10.3'
+    && env.DB_DATABASE?.trim().toLowerCase() === 'gymacm';
+  const enabled = liveDatabase
+    && env.NODE_ENV === 'development'
+    && env.LOCAL_LIVE_DATABASE_APPROVED === 'true';
+
+  return { enabled, liveDatabase };
+}
+
 export function databaseConfig(env) {
   for (const key of ['DB_SERVER', 'DB_USER', 'DB_PASSWORD', 'DB_DATABASE']) {
     if (!env[key]?.trim()) {
       throw new Error(`Set ${key} in backend/.env before connecting.`);
     }
+  }
+  const { liveDatabase, enabled: localLiveDevelopment } = localLiveDevelopmentConfig(env);
+  const explicitlyAllowed = localLiveDevelopment || env.ALLOW_LIVE_DATABASE === 'true';
+  if (liveDatabase && !explicitlyAllowed) {
+    throw new Error('Refusing local connection to the live GymACM database. Set ALLOW_LIVE_DATABASE=true only in an explicitly controlled production process.');
   }
   return {
     server: env.DB_SERVER.trim(),
@@ -82,6 +97,18 @@ export function hitPayConfig(env) {
     returnUrl: env.HITPAY_RETURN_URL?.trim() || '',
     webhookUrl: env.HITPAY_WEBHOOK_URL?.trim() || '',
   };
+}
+
+export function controlledHitPayTestConfig(env, hitpay) {
+  const enabled = env.CONTROLLED_HITPAY_TEST_MODE === 'true';
+  if (!enabled) return { enabled: false };
+  if (env.NODE_ENV !== 'development') throw new Error('CONTROLLED_HITPAY_TEST_MODE requires NODE_ENV=development.');
+  if (env.HITPAY_ENV !== 'sandbox' || hitpay.baseUrl !== 'https://api.sandbox.hit-pay.com') {
+    throw new Error('Controlled HitPay test mode requires the HitPay Sandbox environment.');
+  }
+  const memberId = env.CONTROLLED_TEST_MEMBER_ID?.trim();
+  if (!memberId) throw new Error('CONTROLLED_TEST_MEMBER_ID is required in controlled test mode.');
+  return { enabled: true, memberId };
 }
 
 export function nexgoConfig(env) {

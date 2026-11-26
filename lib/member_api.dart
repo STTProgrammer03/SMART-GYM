@@ -246,42 +246,45 @@ class MemberApi {
   // ============================================================
 
   Future<void> requestOtp({
-    required String phone,
+    required String email,
     required String workspace,
   }) async {
     await _post(
       {
         'action': 'request-otp',
         'purpose': 'login',
-        'phone': phone,
+        'email': email,
       },
       workspace: workspace,
     );
   }
 
-  Future<void> verifyOtp({
-    required String phone,
+  Future<String> verifyOtp({
+    required String email,
     required String otp,
     required String workspace,
   }) async {
-    await _post(
+    final result = await _post(
       {
         'action': 'verify-otp',
-        'phone': phone,
+        'email': email,
         'otp': otp,
       },
       workspace: workspace,
     );
+    return result['registrationToken'] as String;
   }
 
-  Future<void> loginByPhone({
-    required String phone,
+  Future<void> loginByEmail({
+    required String email,
+    required String registrationToken,
     required String workspace,
   }) async {
     final result = await _post(
       {
         'action': 'login',
-        'phone': phone,
+        'email': email,
+        'registrationToken': registrationToken,
       },
       workspace: workspace,
     );

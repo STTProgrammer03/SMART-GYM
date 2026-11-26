@@ -12,6 +12,145 @@ function formFor(action, fields = {}) {
   return form;
 }
 
+test('global email login binds a unique OTP to the member workspace', async () => {
+  let delivered;
+  const service = new MemberService({
+    workspace: 'legacy-workspace',
+    applicationByEmail: async () => null,
+  }, 'unused', {
+    globalMemberByEmail: async () => [{ id: 'member-1', workspaceId: 'gym-a' }],
+    sendOtp: async (recipient, code) => { delivered = { recipient, code }; },
+  });
+  const result = await service.post(formFor('request-otp', {
+    purpose: 'login', email: 'member@example.test',
+  }), null, '127.0.0.1');
+  assert.equal(result.ok, true);
+  assert.equal(delivered.recipient, 'member@example.test');
+  assert.equal(service.otpStore.get('member@example.test').memberId, 'member-1');
+  assert.equal(service.otpStore.get('member@example.test').workspaceId, 'gym-a');
+});
+
+test('ambiguous global email login is rejected before OTP delivery', async () => {
+  let sent = false;
+  const service = new MemberService({ applicationByEmail: async () => null }, 'unused', {
+    globalMemberByEmail: async () => [
+      { id: 'member-1', workspaceId: 'gym-a' },
+      { id: 'member-2', workspaceId: 'gym-b' },
+    ],
+    sendOtp: async () => { sent = true; },
+  });
+  await assert.rejects(
+    service.post(formFor('request-otp', { purpose: 'login', email: 'duplicate@example.test' }), null, '127.0.0.1'),
+    error => error.status === 409,
+  );
+  assert.equal(sent, false);
+});
+
+test('global lookup errors are not converted into an OTP or not-registered response', async () => {
+  let sent = false;
+  const service = new MemberService({}, 'unused', {
+    globalMemberByEmail: async () => { throw new Error('database unavailable'); },
+    sendOtp: async () => { sent = true; },
+  });
+  await assert.rejects(
+    service.post(formFor('request-otp', { purpose: 'login', email: 'member@example.test' }), null, '127.0.0.1'),
+    /database unavailable/,
+  );
+  assert.equal(sent, false);
+});
+
+test('controlled renewal test allows only the database-derived TEST01 member', () => {
+  const service = new MemberService({ workspace: 'gym' }, 'unused', {
+    controlledHitPayTest: { enabled: true, memberId: 'TEST01' },
+  });
+  assert.doesNotThrow(() => service.assertControlledTestMember({
+    staff: { id: 'staff-1', memberId: 'TEST01' },
+  }));
+  assert.throws(() => service.assertControlledTestMember({
+    staff: { id: 'staff-2', memberId: 'OTHER01' },
+  }), error => error.status === 403);
+  assert.doesNotThrow(() => service.assertControlledTestRequest({
+    kind: 'RENEW', memberId: 'TEST01', workspaceId: 'gym', staffId: 'staff-1',
+  }));
+  assert.throws(() => service.assertControlledTestRequest({
+    kind: 'RENEW', memberId: 'OTHER01', workspaceId: 'gym', staffId: 'staff-2',
+  }), /rejected/);
+});
+
+test('controlled mode blocks confirm-renewal before receipt or activation work', async () => {
+  let called = false;
+  const service = new MemberService({
+    workspace: 'gym',
+    activatePaidRenewal: async () => { called = true; },
+  }, 'unused', { controlledHitPayTest: { enabled: true, memberId: 'TEST01' } });
+  await assert.rejects(
+    service.post(formFor('confirm-renewal'), null, 'test'),
+    error => error.status === 403,
+  );
+  assert.equal(called, false);
+});
+
+test('controlled webhook allowlist rejects unrelated member and workspace before provider verification or writes', async () => {
+  let providerCalled = false;
+  let writeCalled = false;
+  const base = {
+    workspace: 'gym',
+    paymentTransactionByHitPayRequestId: async () => ({
+      invoiceNo: 'INV-TEST01', requestId: 'renew-1', paymentMethod: 'HITPAY', workspaceId: 'gym',
+      paymentStatus: 'PENDING', amountCents: 1000, currency: 'MYR', terminalResponse: null,
+    }),
+    updatePaymentTransaction: async () => { writeCalled = true; },
+  };
+  const service = new MemberService({
+    ...base,
+    paymentRequestForHitPay: async () => ({
+      id: 'renew-1', kind: 'RENEW', memberId: 'OTHER01', staffId: 'staff-2', workspaceId: 'gym',
+    }),
+  }, 'unused', {
+    controlledHitPayTest: { enabled: true, memberId: 'TEST01' },
+    hitPayClient: { getPaymentRequest: async () => { providerCalled = true; } },
+  });
+  service.hitPayClient = { getPaymentRequest: async () => { providerCalled = true; } };
+  await assert.rejects(service.processHitPayWebhook('hp-test'), /rejected/);
+  assert.equal(providerCalled, false);
+  assert.equal(writeCalled, false);
+
+  const wrongWorkspace = new MemberService({
+    ...base,
+    paymentRequestForHitPay: async () => ({
+      id: 'renew-1', kind: 'RENEW', memberId: 'TEST01', staffId: 'staff-1', workspaceId: 'other',
+    }),
+  }, 'unused', { controlledHitPayTest: { enabled: true, memberId: 'TEST01' } });
+  wrongWorkspace.hitPayClient = { getPaymentRequest: async () => { providerCalled = true; } };
+  await assert.rejects(wrongWorkspace.processHitPayWebhook('hp-test'), /rejected/);
+});
+
+test('normal mode leaves the controlled allowlist and confirm flow unchanged', async () => {
+  const service = new MemberService({ workspace: 'gym' }, 'unused');
+  assert.doesNotThrow(() => service.assertControlledTestMember({ staff: { memberId: 'OTHER01' } }));
+  await assert.rejects(
+    service.post(formFor('confirm-renewal'), null, 'test'),
+    error => error.status === 401,
+  );
+});
+
+test('controlled mode rejects unrelated member actions before repository writes', async () => {
+  let writes = 0;
+  const service = new MemberService({
+    workspace: 'gym',
+    createRequest: async () => { writes++; },
+    updateProfile: async () => { writes++; },
+    updatePhoto: async () => { writes++; },
+    completeRegistration: async () => { writes++; },
+    activatePaidRenewal: async () => { writes++; },
+  }, 'unused', { controlledHitPayTest: { enabled: true, memberId: 'TEST01' } });
+  for (const action of ['register', 'complete-registration', 'update-profile', 'upload-photo', 'confirm-renewal', 'logout']) {
+    await assert.rejects(service.post(formFor(action), null, 'test'), error => error.status === 403);
+  }
+  await assert.rejects(service.post(formFor('pay-membership', { requestId: 'renew-1', paymentMethod: 'NEXGO_N86' }), 'web_test', 'test'), error => error.status === 403);
+  assert.equal(writes, 0);
+});
+
 test('OTP login requires and consumes the phone-bound verification token', async () => {
   let code;
   let saved;

@@ -12,6 +12,8 @@ const message = document.getElementById("message");
 let previewUrl;
 let submitting = false;
 const phoneInput = document.getElementById('phone');
+const emailInput = document.getElementById('email');
+const otpInput = document.getElementById('otp');
 const planInput = document.getElementById('planId');
 const sendOtpButton = document.getElementById('sendOtpButton');
 const verifyOtpButton = document.getElementById('verifyOtpButton');
@@ -112,14 +114,13 @@ confirmGymButton.addEventListener("click", () => {
     planInput.disabled = true;
     loadPlans();
 });
-// OTP is temporarily disabled. The backend also enforces this setting.
-let registrationToken = 'otp-disabled';
+let registrationToken = '';
 let verifiedUntil = 0;
 let resendAt = 0;
 let otpBusy = false;
 let otpOperation = '';
 function updateControls() {
-    if (registrationToken && registrationToken !== 'otp-disabled' && Date.now() >= verifiedUntil) {
+    if (registrationToken && Date.now() >= verifiedUntil) {
         registrationToken = '';
         otpMessage.textContent = 'Verification expired. Please request a new OTP.';
     }
@@ -131,12 +132,12 @@ function updateControls() {
 
     sendOtpButton.textContent =
         otpOperation === 'send'
-            ? 'Sending WhatsApp OTP...'
+            ? 'Sending Email OTP...'
             : registrationToken
-                ? 'WhatsApp Number Verified'
+                ? 'Email Verified'
                 : remaining
                     ? `Resend OTP (${remaining}s)`
-                    : 'Get WhatsApp OTP';
+                    : 'Get Email OTP';
 
     verifyOtpButton.disabled =
         submitting || otpBusy || Boolean(registrationToken);
@@ -146,7 +147,7 @@ function updateControls() {
             ? 'Verifying...'
             : registrationToken
                 ? 'Verified'
-                : 'Verify Number';
+                : 'Verify Email';
 
     payNowButton.disabled =
         submitting || !registrationToken || !planInput.value;
@@ -155,7 +156,7 @@ function updateControls() {
 payNowButton.addEventListener('click', () => {
     if (!registrationToken || !planInput.value) {
         paymentStatus.textContent =
-            'Please verify your WhatsApp number and choose a membership plan first.';
+            'Please verify your email address and choose a membership plan first.';
         return;
     }
 
@@ -183,15 +184,19 @@ async function post(fields) {
     }
     return data;
 }
-phoneInput.addEventListener('input', () => {
-    if (registrationToken !== 'otp-disabled') {
+function invalidateEmailVerification() {
+    if (registrationToken) {
         registrationToken = '';
-        document.getElementById('otp').value = '';
-        otpMessage.textContent = 'Verify this WhatsApp number before registering.';
+        verifiedUntil = 0;
+        otpInput.value = '';
+        otpMessage.textContent = 'Email changed. Verify the new email address before registering.';
     }
-
     updateControls();
-});
+}
+
+phoneInput.addEventListener('input', updateControls);
+emailInput.addEventListener('input', invalidateEmailVerification);
+emailInput.addEventListener('change', invalidateEmailVerification);
 planInput.addEventListener('change', () => {
     updateControls();
 
@@ -224,42 +229,42 @@ planInput.addEventListener('change', () => {
 });
 sendOtpButton.addEventListener('click', async () => {
     if (otpBusy || submitting) return;
-    if (!phoneInput.value.trim()) {
-        otpMessage.textContent = 'Enter your WhatsApp number first.';
-        phoneInput.focus();
+    if (!emailInput.value.trim()) {
+        otpMessage.textContent = 'Enter your email address first.';
+        emailInput.focus();
         return;
     }
-    if (!phoneInput.reportValidity()) return;
+    if (!emailInput.reportValidity()) return;
     otpBusy = true;
     otpOperation = 'send';
     registrationToken = '';
-    const requestedPhone = phoneInput.value;
+    const requestedEmail = emailInput.value.trim().toLowerCase();
     updateControls();
-    otpMessage.textContent = 'Requesting a WhatsApp code...';
+    otpMessage.textContent = 'Requesting an email code...';
     try {
-        await post({ action: 'request-otp', phone: requestedPhone.trim() });
+        await post({ action: 'request-otp', email: requestedEmail });
         resendAt = Date.now() + 60000;
-        otpMessage.textContent = phoneInput.value === requestedPhone
-            ? 'Check WhatsApp for your 6-digit code. It expires in 5 minutes.'
-            : 'Your number changed. Request a new code for this number.';
+        otpMessage.textContent = emailInput.value.trim().toLowerCase() === requestedEmail
+            ? 'Check your email for the 6-digit code. It expires in 5 minutes.'
+            : 'Your email changed. Request a new code for this email.';
     } catch (error) { otpMessage.textContent = error.message; }
     finally { otpBusy = false; otpOperation = ''; updateControls(); }
 });
 verifyOtpButton.addEventListener('click', async () => {
     if (otpBusy || submitting) return;
-    const otp = document.getElementById('otp').value.trim();
-    if (!/^\d{6}$/.test(otp)) { otpMessage.textContent = 'Enter the 6-digit OTP from WhatsApp.'; return; }
-    const requestedPhone = phoneInput.value;
+    const otp = otpInput.value.trim();
+    if (!/^\d{6}$/.test(otp)) { otpMessage.textContent = 'Enter the 6-digit OTP from your email.'; return; }
+    const requestedEmail = emailInput.value.trim().toLowerCase();
     otpBusy = true;
     otpOperation = 'verify';
     updateControls();
     try {
-        const data = await post({ action: 'verify-otp', phone: requestedPhone.trim(), otp });
-        if (phoneInput.value !== requestedPhone) throw new Error('Your number changed. Verify the new number.');
+        const data = await post({ action: 'verify-otp', email: requestedEmail, otp });
+        if (emailInput.value.trim().toLowerCase() !== requestedEmail) throw new Error('Your email changed. Verify the new email.');
         if (!data.registrationToken) throw new Error('Verification failed. Please request another code.');
         registrationToken = data.registrationToken;
         verifiedUntil = Date.now() + 15 * 60000;
-        otpMessage.textContent = 'Number verified. Complete your registration within 15 minutes.';
+        otpMessage.textContent = 'Email verified. Complete your registration within 15 minutes.';
     } catch (error) { otpMessage.textContent = error.message; }
     finally { otpBusy = false; otpOperation = ''; updateControls(); }
 });
@@ -380,18 +385,19 @@ registerForm.addEventListener("submit", async event => {
     }
     const fullName = document.getElementById("fullName").value.trim();
     const phone = document.getElementById("phone").value.trim();
+    const email = emailInput.value.trim().toLowerCase();
     const photo = photoInput.files[0];
     updateControls();
-    if (!registrationToken) { message.textContent = 'Verify your WhatsApp number first.'; return; }
+    if (!registrationToken) { message.textContent = 'Verify your email address first.'; return; }
     if (!planInput.value) {
         message.textContent = "Choose a membership plan.";
         return;
     }
 
-    if (!fullName || !phone || (existingRequestId && !validPhoto(photo))) {
+    if (!fullName || !phone || !email || (existingRequestId && !validPhoto(photo))) {
         message.textContent = existingRequestId
             ? "Choose a valid profile photo before submitting."
-            : "Enter your name and WhatsApp number.";
+            : "Enter your name, WhatsApp number, and email address.";
         return;
     }
     submitting = true;
@@ -417,6 +423,7 @@ registerForm.addEventListener("submit", async event => {
     if (existingRequestId) form.set("requestId", existingRequestId);
     form.set("fullName", fullName);
     form.set("phone", phone);
+    form.set("email", email);
     form.set("photo", photo);
     form.set('planId', planInput.value);
     form.set('registrationToken', registrationToken);

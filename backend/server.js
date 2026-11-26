@@ -3,7 +3,9 @@ import {
   serverConfig,
   otpConfig,
   hitPayConfig,
+  controlledHitPayTestConfig,
   nexgoConfig,
+  localLiveDevelopmentConfig,
   loadEnvironment
 } from './config.js';
 import { createDatabase, connectionError } from './database.js';
@@ -11,7 +13,7 @@ import { createApp } from './app.js';
 import { MemberRepository } from './member-repository.js';
 import { MemberService } from './member-service.js';
 import { fileURLToPath } from 'node:url';
-import { createOtpSender } from './whatsapp.js';
+import { createEmailService } from './email.js';
 import { createHitPayClient } from './hitpay.js';
 import { resolve } from 'node:path';
 import {
@@ -23,17 +25,26 @@ import {
 let pool;
 try {
   const env = loadEnvironment();
+  const localLiveDevelopment = localLiveDevelopmentConfig(env);
   let dbConfig;
   let config;
   let otp;
   let hitpay;
   let hitPayClient;
   let nexgo;
+  let controlledHitPayTest;
   try {
     dbConfig = databaseConfig(env);
     config = serverConfig(env);
     otp = otpConfig(env);
     hitpay = hitPayConfig(env);
+    if (localLiveDevelopment.enabled && hitpay.environment !== 'sandbox') {
+      throw new Error('Approved local live-database development requires HITPAY_ENV=sandbox.');
+    }
+    controlledHitPayTest = controlledHitPayTestConfig(env, hitpay);
+    if (controlledHitPayTest.enabled) {
+      console.log('[CONTROLLED TEST MODE] enabled: development HitPay Sandbox allowlist active');
+    }
     console.log("[HITPAY CONFIG CHECK]", {
       environment: hitpay.environment,
       baseUrl: hitpay.baseUrl,
@@ -44,6 +55,10 @@ try {
       ? createHitPayClient(hitpay)
       : null;
     nexgo = nexgoConfig(env);
+    if (localLiveDevelopment.enabled) {
+      console.warn('[LOCAL LIVE DATABASE] Development process connected to live GymACM. Real membership records may be affected.');
+      console.warn('[LOCAL LIVE DATABASE] NEXGO UAT endpoints are disabled. HitPay Sandbox is required.');
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
@@ -52,6 +67,7 @@ try {
     pool = createDatabase(dbConfig);
     await pool.connect();
     const serviceByWorkspace = new Map();
+    const emailService = createEmailService(env);
     const server = createApp({
       origins: config.origins,
       webhookSalt: hitpay.webhookSalt,
@@ -81,8 +97,11 @@ try {
           expectedTerminalInvoiceHex,
           nexgo.terminalUrl
         ),
-      nexgoUatEnabled: env.NEXGO_UAT_ENABLED === 'true',
+      nexgoUatEnabled: localLiveDevelopment.enabled
+        ? false
+        : env.NEXGO_UAT_ENABLED === 'true',
       nexgoMaxTestAmountCents: Number(env.NEXGO_MAX_TEST_AMOUNT_CENTS),
+      controlledHitPayTest,
 
       members: (workspace = config.workspace) => {
         if (!serviceByWorkspace.has(workspace)) {
@@ -92,10 +111,17 @@ try {
               ? resolve(env.MEMBER_UPLOAD_DIRECTORY)
               : fileURLToPath(new URL('uploads/', import.meta.url)),
             {
-              sendOtp: createOtpSender(env),
+              sendOtp: emailService.sendRegistrationOtp,
+              sendPaymentSuccessful: emailService.sendPaymentSuccessful,
               sendSaleToTerminal: (amountCents, invoice) =>
                 sendSaleToTerminal(amountCents, invoice, nexgo.terminalUrl),
               hitPayClient,
+              controlledHitPayTest,
+              globalMemberByEmail: (email, workspace) => workspace
+                ? new MemberRepository(pool, workspace).staffByEmail(email).then((staff) => staff ? [{ ...staff, workspaceId: workspace }] : [])
+                : new MemberRepository(pool, config.workspace).staffByEmailGlobal(email),
+              createSessionInWorkspace: (workspace, hash, staffId, requestId) =>
+                new MemberRepository(pool, workspace).createSession(hash, staffId, requestId),
               otpEnabled: otp.enabled
             },
           ));

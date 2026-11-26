@@ -95,10 +95,63 @@ export function createHitPayClient(config) {
     );
   }
 
+  async function createSubscriptionPlan(planData) {
+    const body = new URLSearchParams();
+
+    for (const [key, value] of Object.entries(planData)) {
+      if (value === undefined || value === null) {
+        continue;
+      }
+
+      body.append(key, String(value));
+    }
+
+    return request('/v1/subscription-plan', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+  }
+
+  async function createRecurringBilling(billingData) {
+    if (!billingData?.customer_email) {
+      throw new Error('Customer email is required for recurring billing.');
+    }
+
+    if (!billingData?.start_date) {
+      throw new Error('Recurring billing start date is required.');
+    }
+
+    return request('/v1/recurring-billing', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(billingData),
+    });
+  }
+
+  async function getWebhookEvents() {
+    return request('/v1/webhook-events', {
+      method: 'GET',
+    });
+  }
+
   return {
     request,
     createPaymentRequest,
     getPaymentRequest,
+
+    // Recurring Billing
+    createSubscriptionPlan,
+    createRecurringBilling,
+
+    // Webhook management
+    getWebhookEvents,
+
     returnUrl: config.returnUrl,
     webhookUrl: config.webhookUrl,
   };

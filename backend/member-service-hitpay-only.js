@@ -55,7 +55,7 @@ export class MemberService {
   constructor(
     repository,
     uploadDirectory,
-    { sendOtp, sendSaleToTerminal, hitPayClient, otpEnabled = true } = {}
+    { sendOtp, sendSaleToTerminal, hitPayClient, sendPaymentSuccessful, otpEnabled = true } = {}
   ) {
     this.repo = repository;
     this.uploadDirectory = uploadDirectory;
@@ -65,6 +65,7 @@ export class MemberService {
     this.sendOtp = sendOtp;
     this.sendSaleToTerminal = sendSaleToTerminal;
     this.hitPayClient = hitPayClient;
+    this.sendPaymentSuccessful = sendPaymentSuccessful;
     this.otpEnabled = otpEnabled;
   }
 
@@ -1071,6 +1072,7 @@ if (action === 'verify-otp') {
       );
     }
 
+    const wasAlreadyPaid = savedPayment.paymentStatus === 'PAID';
     const updatedPayment =
       await this.repo.updatePaymentTransaction({
         invoiceNo: savedPayment.invoiceNo,
@@ -1090,6 +1092,24 @@ if (action === 'verify-otp') {
       throw new Error(
         'Payment was confirmed but could not be saved.'
       );
+    }
+
+    if (!wasAlreadyPaid && this.sendPaymentSuccessful && paymentRequest.email) {
+      try {
+        await this.sendPaymentSuccessful({
+          email: paymentRequest.email,
+          customerName: paymentRequest.customerName,
+          memberId: paymentRequest.memberId || paymentRequest.id,
+          planName: paymentRequest.planName,
+          amountCents: paymentRequest.amountCents,
+          paymentMethod: 'HitPay',
+          transactionId: savedPayment.invoiceNo,
+          paymentDate: new Date().toISOString(),
+          membershipStatus: paymentRequest.kind === 'REGISTER' ? 'Pending admin approval' : 'Payment confirmed'
+        });
+      } catch (error) {
+        console.error('[EMAIL] Payment-success notification failed:', error.message);
+      }
     }
 
     return {

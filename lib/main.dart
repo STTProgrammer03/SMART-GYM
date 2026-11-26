@@ -405,7 +405,7 @@ class AccountForms extends StatefulWidget {
 
 class _AccountFormsState extends State<AccountForms> {
   final id = TextEditingController();
-  final loginPhone = TextEditingController();
+  final loginEmail = TextEditingController();
 
   final name = TextEditingController();
   final phone = TextEditingController();
@@ -430,7 +430,7 @@ class _AccountFormsState extends State<AccountForms> {
   @override
   void dispose() {
     id.dispose();
-    loginPhone.dispose();
+    loginEmail.dispose();
     name.dispose();
     phone.dispose();
     email.dispose();
@@ -607,7 +607,7 @@ class _AccountFormsState extends State<AccountForms> {
 
                           const Center(
                             child: Text(
-                              'Enter your registered WhatsApp number to\n'
+                              'Enter your registered email address to\n'
                               'receive an OTP.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
@@ -692,7 +692,7 @@ class _AccountFormsState extends State<AccountForms> {
                           // WHATSAPP NUMBER
                           // -------------------------------------------------
                           const Text(
-                            'WhatsApp Number',
+                            'Email Address',
                             style: TextStyle(
                               color: Colors.black,
                               fontSize: 14,
@@ -703,10 +703,10 @@ class _AccountFormsState extends State<AccountForms> {
                           const SizedBox(height: 8),
 
                           TextField(
-                            controller: loginPhone,
-                            keyboardType: TextInputType.phone,
+                            controller: loginEmail,
+                            keyboardType: TextInputType.emailAddress,
                             decoration: _inputDecoration(
-                              hint: 'e.g. 60123456789',
+                              hint: 'you@example.com',
                             ),
                           ),
 
@@ -718,20 +718,43 @@ class _AccountFormsState extends State<AccountForms> {
                           _blackButton(
                             text: widget.busy
                                 ? 'Please wait...'
-                                : 'Get WhatsApp OTP',
+                                : 'Get Email OTP',
                             onPressed: widget.busy
                                 ? null
                                 : () {
-                                    // OTP functionality will be connected
-                                    // in Stage 2.
-                                    ScaffoldMessenger.of(context)
-                                        .showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'WhatsApp OTP integration will be connected next.',
+                                    widget.submit(() async {
+                                      await widget.api.requestOtp(
+                                        email: loginEmail.text.trim(),
+                                        workspace: 'legacy-workspace',
+                                      );
+                                      if (!context.mounted) return;
+                                      final code = TextEditingController();
+                                      final verified = await showDialog<dynamic>(
+                                        context: context,
+                                        builder: (dialogContext) => AlertDialog(
+                                          title: const Text('Enter email OTP'),
+                                          content: TextField(
+                                            controller: code,
+                                            keyboardType: TextInputType.number,
+                                            maxLength: 6,
+                                            decoration: const InputDecoration(hintText: '6-digit code'),
+                                          ),
+                                          actions: [
+                                            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+                                            FilledButton(onPressed: () async {
+                                              try {
+                                                final token = await widget.api.verifyOtp(email: loginEmail.text.trim(), otp: code.text.trim(), workspace: 'legacy-workspace');
+                                                if (dialogContext.mounted) Navigator.pop(dialogContext, token);
+                                              } catch (_) { if (dialogContext.mounted) Navigator.pop(dialogContext, false); }
+                                            }, child: const Text('Verify')),
+                                          ],
                                         ),
-                                      ),
-                                    );
+                                      );
+                                      code.dispose();
+                                      if (verified is String && context.mounted) {
+                                        await widget.api.loginByEmail(email: loginEmail.text.trim(), registrationToken: verified, workspace: 'legacy-workspace');
+                                      }
+                                    });
                                   },
                           ),
 
