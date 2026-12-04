@@ -1,8 +1,6 @@
-﻿const API_BASE_URL =
-    ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname)
-        ? "http://localhost:3000"
-        : "https://membership-api.smartgogo.net";
-let workspace = sessionStorage.getItem("workspace") || "";
+const API_BASE_URL = window.MEMBER_API_BASE_URL ?? "";
+const fixedGym = window.MEMBER_PORTAL_SETTINGS?.workspaceId;
+let workspace = fixedGym || sessionStorage.getItem("workspace") || "";
 let workspaceHeaders = workspace ? { "X-Workspace": workspace } : {};
 let registrationFeeCents = 0;
 const registerForm = document.getElementById("registerForm");
@@ -21,89 +19,53 @@ const otpMessage = document.getElementById('otpMessage');
 const retryPlansButton = document.getElementById('retryPlansButton');
 const payNowButton = document.getElementById('payNowButton');
 const paymentStatus = document.getElementById('paymentStatus');
+const paymentMethodInput = document.getElementById("registrationPaymentMethod");
+document.getElementById("registrationPaymentMethodField").hidden = !window.MEMBER_PORTAL_SETTINGS?.counterPayments;
 const registrationParams = new URLSearchParams(window.location.search);
 const existingRequestId = registrationParams.get('requestId');
 if (registrationParams.get('paymentComplete') === '1') {
     paymentStatus.textContent = 'Payment completed. Upload your profile photo, then submit your registration.';
 }
-const gymSearch = document.getElementById("gymSearch");
-const gymSuggestions = document.getElementById("gymSuggestions");
+const gymSelect = document.getElementById("gymSelect");
 const confirmGymButton = document.getElementById("confirmGymButton");
-let workspaces = [];
 let selectedWorkspace = "";
-let selectedWorkspaceRecord = null;
 
-function renderWorkspaces() {
-    const query = gymSearch.value.trim().toLowerCase();
-    selectedWorkspace = "";
-    selectedWorkspaceRecord = null;
-    confirmGymButton.disabled = true;
-    const matches = workspaces.filter(item => {
-        const name = String(item.name || "").toLowerCase();
-        const code = String(item.code || item.id || "").toLowerCase();
-        return name.includes(query) || code.includes(query);
-    });
-    gymSuggestions.replaceChildren();
-    if (!matches.length) {
-        const empty = document.createElement("div");
-        empty.className = "gym-suggestion-empty";
-        empty.textContent = "No gym found";
-        gymSuggestions.append(empty);
-    } else {
-        matches.forEach(item => {
-            const option = document.createElement("button");
-            option.type = "button";
-            option.className = "gym-suggestion";
-            option.setAttribute("role", "option");
-            option.textContent = item.name;
-            option.addEventListener("click", () => selectWorkspace(item));
-            gymSuggestions.append(option);
-        });
-    }
-    gymSuggestions.hidden = false;
-}
 
-function selectWorkspace(item) {
-    selectedWorkspaceRecord = item;
-    selectedWorkspace = String(item.code || item.id || "");
-    gymSearch.value = item.name;
-    gymSuggestions.hidden = true;
-    confirmGymButton.disabled = !selectedWorkspace;
-    message.textContent = "";
-}
-
-const workspaceReady = (async () => {
+async function loadWorkspaces() {
     try {
         const response = await fetch(`${API_BASE_URL}/api/member-app?view=workspaces`);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Unable to load gyms.");
-        workspaces = data.workspaces || [];
-        renderWorkspaces();
+        const options = (data.workspaces || [])
+            .filter(gym => gym.name && (gym.code || gym.id))
+            .map(gym => new Option(gym.name, gym.code || gym.id));
+        gymSelect.replaceChildren(new Option(options.length ? "Select your gym" : "No gyms available", ""), ...options);
+        gymSelect.disabled = !options.length;
     } catch (error) {
-        gymSuggestions.replaceChildren();
-        const failed = document.createElement("div");
-        failed.className = "gym-suggestion-empty";
-        failed.textContent = "Unable to load gyms";
-        gymSuggestions.append(failed);
-        gymSuggestions.hidden = false;
+        gymSelect.replaceChildren(new Option("Unable to load gyms", ""));
         message.textContent = error.message || "Unable to load gyms.";
     }
-})();
+}
 
-gymSearch.addEventListener("input", () => {
+if (fixedGym) {
+    document.querySelector(".gym-selection").hidden = true;
+    sessionStorage.setItem("workspace", fixedGym);
+    sessionStorage.setItem("workspaceId", fixedGym);
+}
+const workspaceReady = fixedGym ? Promise.resolve() : loadWorkspaces();
+gymSelect.addEventListener("change", () => {
+    selectedWorkspace = gymSelect.value;
+    confirmGymButton.disabled = !selectedWorkspace;
+    message.textContent = "";
     workspace = "";
     workspaceHeaders = {};
     sessionStorage.removeItem("workspace");
     sessionStorage.removeItem("workspaceId");
     planInput.disabled = true;
-    renderWorkspaces();
-});
-document.addEventListener("click", event => {
-    if (!event.target.closest(".gym-autocomplete")) gymSuggestions.hidden = true;
 });
 
 confirmGymButton.addEventListener("click", () => {
-    if (!selectedWorkspace || !selectedWorkspaceRecord) {
+    if (!selectedWorkspace) {
         message.textContent = "Please select your gym first.";
         return;
     }
@@ -209,21 +171,17 @@ planInput.addEventListener('change', () => {
     }
 
     const selectedOption = planInput.options[planInput.selectedIndex];
-    const planPriceText = selectedOption.textContent.match(/RM\s?([\d,.]+)/);
+    const planPriceCents = Number(selectedOption.dataset.priceCents);
 
-    if (!planPriceText) {
+    if (!Number.isSafeInteger(planPriceCents)) {
         totalElement.textContent = '';
         return;
     }
 
-    const planPrice = parseFloat(
-        planPriceText[1].replace(/,/g, '')
-    );
-
-    const total = planPrice + (registrationFeeCents / 100);
+    const total = (planPriceCents + registrationFeeCents) / 100;
 
     totalElement.innerHTML = `
-        <strong>Registration Fee:</strong> RM60.00<br>
+        <strong>Registration Fee:</strong> RM${(registrationFeeCents / 100).toFixed(2)}<br>
         <strong>Total Amount:</strong> RM${total.toFixed(2)}
     `;
 });
@@ -303,19 +261,16 @@ async function loadPlans() {
                 currency: 'MYR'
             }).format(plan.priceCents / 100);
 
-            planInput.add(
-                new Option(
-                    `${plan.name} — ${price}`,
-                    plan.id
-                )
-            );
+            const option = new Option(`${plan.name} — ${price}`, plan.id);
+            option.dataset.priceCents = String(plan.priceCents);
+            planInput.add(option);
         }
 
         planInput.disabled = !data.plans.length;
 
         document.getElementById('paymentInstructions').textContent =
             data.paymentInstructions ||
-            'Contact the gym for payment details before continuing.';
+            'Select Pay Now to continue to HitPay.';
 
         if (!data.plans.length) {
             throw new Error(
@@ -353,27 +308,65 @@ photoInput.addEventListener("change", () => {
     preview.hidden = false;
 });
 
-async function startHitPayCheckout(requestId, token) {
-    const paymentForm = new FormData();
-    paymentForm.set("action", "pay-membership");
-    paymentForm.set("requestId", requestId);
-    paymentForm.set("paymentMethod", "HITPAY");
-    const paymentResponse = await fetch(API_BASE_URL + "/api/member-app", {
-        method: "POST",
-        headers: {
-            Authorization: `Bearer ${token}`,
-            ...workspaceHeaders
-        },
-        body: paymentForm
+async function startRegistrationPayment(requestId, token, existingMethod) {
+    const method = existingMethod || paymentMethodInput.value;
+    const form = new FormData();
+    form.set("action", method === "NEXGO_N86" ? "queue-counter-payment" : "pay-membership");
+    form.set("paymentMethod", method);
+    form.set("requestId", requestId);
+    const response = await fetch(API_BASE_URL + "/api/member-app", {
+        method: "POST", headers: { ...workspaceHeaders, Authorization: `Bearer ${token}` }, body: form,
     });
-    const paymentData = await paymentResponse.json();
-    if (!paymentResponse.ok || paymentData.success !== true) {
-        throw new Error(paymentData.error || paymentData.message || "Unable to start HitPay payment.");
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || result.message || "Unable to open payment.");
+    if (result.paymentStatus === "PAID") {
+        window.location.assign(`receipt.html?requestId=${encodeURIComponent(requestId)}`);
+        return;
     }
-    if (paymentData.paymentStatus !== "PENDING" || !paymentData.checkoutUrl) {
-        throw new Error("HitPay did not return a valid checkout URL. Please check the payment status before retrying.");
+    if (method === "HITPAY") {
+        const checkout = new URL(result.checkoutUrl);
+        if (checkout.protocol !== "https:" || !(checkout.hostname === "hit-pay.com" || checkout.hostname.endsWith(".hit-pay.com"))) {
+            throw new Error("The payment provider returned an invalid checkout link.");
+        }
+        window.location.assign(checkout);
+        return;
     }
-    window.location.assign(paymentData.checkoutUrl);
+    const url = new URL("payment.html", window.location.href);
+    url.searchParams.set("requestId", requestId);
+    url.searchParams.set("type", "registration");
+    window.location.assign(url);
+}
+
+async function resumeRegistrationCheckout(email) {
+    const requestId = sessionStorage.getItem("pendingRegistrationRequestId");
+    if (!requestId) return false;
+    const token = sessionStorage.getItem("memberToken");
+    const sameRegistration = token &&
+        sessionStorage.getItem("pendingRegistrationEmail") === email &&
+        sessionStorage.getItem("pendingRegistrationWorkspace") === workspace &&
+        sessionStorage.getItem("pendingRegistrationPlan") === planInput.value;
+    if (sameRegistration) {
+        const form = new FormData();
+        form.set("action", "payment-summary");
+        form.set("requestId", requestId);
+        const response = await fetch(API_BASE_URL + "/api/member-app", {
+            method: "POST", headers: { ...workspaceHeaders, Authorization: `Bearer ${token}` }, body: form
+        });
+        if (response.ok) {
+            const payment = await response.json();
+            if (payment.kind === "REGISTER" && payment.requestStatus === "PENDING") {
+                await startRegistrationPayment(requestId, token, payment.paymentMethod);
+                return true;
+            }
+        } else if (![401, 403, 404].includes(response.status)) {
+            throw new Error("Unable to check your previous registration. Please try again.");
+        }
+    }
+    for (const key of ["pendingRegistrationRequestId", "pendingRegistrationEmail",
+        "pendingRegistrationWorkspace", "pendingRegistrationPlan"]) {
+        sessionStorage.removeItem(key);
+    }
+    return false;
 }
 
 registerForm.addEventListener("submit", async event => {
@@ -397,26 +390,12 @@ registerForm.addEventListener("submit", async event => {
     if (!fullName || !phone || !email || (existingRequestId && !validPhoto(photo))) {
         message.textContent = existingRequestId
             ? "Choose a valid profile photo before submitting."
-            : "Enter your name, WhatsApp number, and email address.";
+            : "Enter your name, phone number, and email address.";
         return;
     }
     submitting = true;
     payNowButton.disabled = true;
     message.textContent = "Submitting registration and preparing HitPay checkout...";
-
-    const pendingRequestId = sessionStorage.getItem("pendingRegistrationRequestId");
-    const pendingToken = sessionStorage.getItem("memberToken");
-    if (pendingRequestId && pendingToken && !existingRequestId) {
-        try {
-            await startHitPayCheckout(pendingRequestId, pendingToken);
-        } catch (error) {
-            message.textContent = error.message;
-        } finally {
-            submitting = false;
-            updateControls();
-        }
-        return;
-    }
 
     const form = new FormData();
     form.set("action", existingRequestId ? "complete-registration" : "register");
@@ -428,6 +407,7 @@ registerForm.addEventListener("submit", async event => {
     form.set('planId', planInput.value);
     form.set('registrationToken', registrationToken);
     try {
+        if (!existingRequestId && await resumeRegistrationCheckout(email)) return;
         const response = await fetch(API_BASE_URL + "/api/member-app", {
             method: "POST",
             headers: workspaceHeaders,
@@ -453,9 +433,13 @@ registerForm.addEventListener("submit", async event => {
         // Keep the request and session so a failed checkout can be retried
         // without creating a second registration request.
         sessionStorage.setItem("memberToken", data.token);
+        sessionStorage.setItem(`registrationCheckout:${data.id}`, data.token);
         sessionStorage.setItem("pendingRegistrationRequestId", data.id);
+        sessionStorage.setItem("pendingRegistrationEmail", email);
+        sessionStorage.setItem("pendingRegistrationWorkspace", workspace);
+        sessionStorage.setItem("pendingRegistrationPlan", planInput.value);
 
-        await startHitPayCheckout(data.id, data.token);
+        await startRegistrationPayment(data.id, data.token);
     } catch (error) { message.textContent = error.message; }
     finally { submitting = false; updateControls(); }
 });

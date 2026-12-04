@@ -1,14 +1,16 @@
-import sql from 'mssql';
+import { sqlTypesFor } from './database.js';
 
 export class MemberRepository {
-  constructor(connection, workspace, inTransaction = false) {
+  constructor(connection, workspace, inTransaction = false, types = sqlTypesFor(connection)) {
     this.connection = connection;
     this.workspace = workspace;
     this.inTransaction = inTransaction;
+    this.types = types;
   }
 
   async query(text, parameters = {}) {
-    const request = new sql.Request(this.connection);
+    const sql = this.types;
+    const request = this.connection.request();
     request.input('workspace', sql.NVarChar(128), this.workspace);
     for (const [name, value] of Object.entries(parameters)) {
       request.input(name, Buffer.isBuffer(value) ? sql.VarBinary(sql.MAX) : value instanceof Date ? sql.DateTime2 :
@@ -19,10 +21,10 @@ export class MemberRepository {
 
   async transaction(action) {
     if (this.inTransaction) return action(this);
-    const transaction = new sql.Transaction(this.connection);
+    const transaction = this.connection.transaction();
     await transaction.begin();
     try {
-      const result = await action(new MemberRepository(transaction, this.workspace, true));
+      const result = await action(new MemberRepository(transaction, this.workspace, true, this.types));
       await transaction.commit();
       return result;
     } catch (error) {
@@ -84,6 +86,70 @@ async staffByPhone(phone) {
     return rows.length === 1 ? rows[0] : null;
   }
 
+  async pinMemberByPhone(identifier) {
+    const rows = await this.query(`
+      SELECT TOP (2) s.id, p.pin_hash AS pinHash
+      FROM dbo.isapi_staff s
+      LEFT JOIN dbo.member_app_pins p ON p.staff_id=s.id
+      CROSS APPLY (SELECT REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+        s.whatsapp_number,' ',''),'+',''),'-',''),'(',''),')',''),'.','') AS digits) phone
+      WHERE s.workspace_id=@workspace AND s.is_active=1 AND s.person_type='MEMBER'
+        AND (CASE WHEN phone.digits LIKE '01%' THEN '6'+phone.digits ELSE phone.digits END)=@identifier
+    `, { identifier });
+    return rows.length === 1 ? rows[0] : null;
+  }
+
+  async renewalMember(memberId, phoneNumber) {
+    const rows = await this.query(`
+      SELECT TOP (2) s.id
+      FROM dbo.isapi_staff s
+      CROSS APPLY (SELECT REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+        s.whatsapp_number,' ',''),'+',''),'-',''),'(',''),')',''),'.','') AS digits) phone
+      WHERE s.workspace_id=@workspace AND s.is_active=1 AND s.person_type='MEMBER'
+        AND (@memberId IS NULL OR s.employee_no=@memberId)
+        AND (CASE WHEN phone.digits LIKE '01%' THEN '6'+phone.digits ELSE phone.digits END)=@phoneNumber
+    `, { memberId, phoneNumber });
+    return rows.length === 1 ? rows[0] : null;
+  }
+
+  async recordPinAttempt(key) {
+    const [row] = await this.query(`
+      MERGE dbo.member_app_login_attempts WITH (HOLDLOCK) AS a
+      USING (SELECT @key AS lookup_hash) AS s ON s.lookup_hash=a.lookup_hash
+      WHEN MATCHED THEN UPDATE SET
+        attempts=CASE
+          WHEN a.window_started_at <= DATEADD(minute,-15,SYSUTCDATETIME()) THEN 1
+          WHEN a.attempts < 1000 THEN a.attempts+1 ELSE a.attempts END,
+        window_started_at=CASE WHEN a.window_started_at <= DATEADD(minute,-15,SYSUTCDATETIME())
+          THEN SYSUTCDATETIME() ELSE a.window_started_at END
+      WHEN NOT MATCHED THEN INSERT(lookup_hash,attempts,window_started_at) VALUES(s.lookup_hash,1,SYSUTCDATETIME())
+      OUTPUT inserted.attempts;
+    `, { key });
+    return row.attempts;
+  }
+
+  async resetMemberPin(staffId, pinHash) {
+    await this.query(`
+      MERGE dbo.member_app_pins WITH (HOLDLOCK) AS p
+      USING (SELECT s.id FROM dbo.isapi_staff s WHERE s.id=@staffId AND s.workspace_id=@workspace
+        AND s.is_active=1 AND s.person_type='MEMBER') AS s ON s.id=p.staff_id
+      WHEN MATCHED THEN UPDATE SET pin_hash=@pinHash,updated_at=SYSUTCDATETIME()
+      WHEN NOT MATCHED THEN INSERT(staff_id,pin_hash,updated_at) VALUES(s.id,@pinHash,SYSUTCDATETIME());
+      IF @@ROWCOUNT<>1 THROW 50000,'Member PIN unavailable',1;
+      DELETE FROM dbo.member_app_sessions WHERE staff_id=@staffId AND workspace_id=@workspace;
+    `, { staffId, pinHash });
+  }
+
+  async pinIsCurrent(staffId, pinHash) {
+    const [row] = await this.query(`
+      SELECT p.staff_id FROM dbo.member_app_pins p WITH (UPDLOCK,HOLDLOCK)
+      JOIN dbo.isapi_staff s ON s.id=p.staff_id
+      WHERE p.staff_id=@staffId AND p.pin_hash=@pinHash AND s.workspace_id=@workspace
+        AND s.is_active=1 AND s.person_type='MEMBER'
+    `, { staffId, pinHash });
+    return Boolean(row);
+  }
+
   async staffByEmailGlobal(email) {
     return this.queryGlobal(`SELECT TOP (2) s.id, s.employee_no AS memberId,
       s.full_name AS name, s.whatsapp_number AS phone, s.email,
@@ -96,7 +162,8 @@ async staffByPhone(phone) {
   }
 
   async queryGlobal(text, parameters = {}) {
-    const request = new sql.Request(this.connection);
+    const sql = this.types;
+    const request = this.connection.request();
     for (const [name, value] of Object.entries(parameters)) {
       request.input(name, Buffer.isBuffer(value) ? sql.VarBinary(sql.MAX) : value instanceof Date ? sql.DateTime2 :
         typeof value === 'boolean' ? sql.Bit : Number.isInteger(value) ? sql.Int : sql.NVarChar(sql.MAX), value);
@@ -138,6 +205,15 @@ async staffByPhone(phone) {
       AND LOWER(email)=LOWER(@email)`, { email })).length > 0;
   }
 
+  async registrationMatchesMemberName(name) {
+    const canonicalName = name.trim().replace(/\s+/gu, ' ');
+    const rows = await this.query(`SELECT TOP (1) id FROM dbo.isapi_staff
+      WHERE workspace_id=@workspace AND person_type='MEMBER'
+        AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(full_name, '  ', ' '), '  ', ' '), '  ', ' ')))=LOWER(@canonicalName)`,
+    { canonicalName });
+    return rows.length > 0;
+  }
+
   async applicationByPhone(phone) {
     const rows = await this.query(`SELECT TOP (2) id, staff_id AS staffId,
       full_name AS name, phone, photo_key AS photoKey, status
@@ -154,9 +230,11 @@ async staffByPhone(phone) {
   }
 
   async session(hash) {
-    return (await this.query(`SELECT staff_id AS staffId, request_id AS requestId
-      FROM dbo.member_app_sessions WHERE workspace_id=@workspace AND token_hash=@hash
-      AND expires_at>SYSUTCDATETIME()`, { hash }))[0];
+    return (await this.query(`SELECT s.staff_id AS staffId, s.request_id AS requestId, r.staff_id AS renewalStaffId
+      FROM dbo.member_app_sessions s
+      LEFT JOIN dbo.member_app_requests r
+        ON r.id=s.request_id AND r.workspace_id=s.workspace_id AND r.kind='RENEW'
+      WHERE s.workspace_id=@workspace AND s.token_hash=@hash AND s.expires_at>SYSUTCDATETIME()`, { hash }))[0];
   }
 
   // lifetimeHours defaults to the standard 7-day member session.
@@ -165,6 +243,16 @@ async staffByPhone(phone) {
       (token_hash,staff_id,request_id,expires_at,created_at,workspace_id)
       VALUES(@hash,@staffId,@requestId,DATEADD(hour,@hours,SYSUTCDATETIME()),SYSUTCDATETIME(),@workspace)`,
     { hash, staffId, requestId, hours: lifetimeHours });
+  }
+
+  bindRenewalCheckout(hash, staffId, requestId) {
+    return this.query(`UPDATE s SET staff_id=NULL, request_id=@requestId
+      OUTPUT inserted.request_id AS requestId
+      FROM dbo.member_app_sessions s
+      LEFT JOIN dbo.member_app_requests r
+        ON r.id=s.request_id AND r.workspace_id=s.workspace_id AND r.kind='RENEW'
+      WHERE s.workspace_id=@workspace AND s.token_hash=@hash AND s.expires_at>SYSUTCDATETIME()
+        AND COALESCE(s.staff_id,r.staff_id)=@staffId`, { hash, staffId, requestId });
   }
 
   logout(hash) {
@@ -177,6 +265,17 @@ async staffByPhone(phone) {
       FROM dbo.memberships m JOIN dbo.isapi_staff s ON s.id=m.staff_id
       JOIN dbo.membership_plans p ON p.id=m.plan_id AND p.workspace_id=@workspace
       WHERE s.workspace_id=@workspace AND s.id=@staffId ORDER BY m.valid_end DESC`, { staffId }))[0] ?? null;
+  }
+
+  async membershipPeriods(staffId, membershipEnd) {
+    return this.query(`SELECT p.name AS [plan],t.valid_start AS validStart,t.valid_end AS validEnd
+      FROM dbo.membership_transactions t
+      JOIN dbo.isapi_staff s ON s.id=t.staff_id AND s.workspace_id=@workspace
+      JOIN dbo.membership_plans p ON p.id=t.plan_id AND p.workspace_id=@workspace
+      WHERE t.staff_id=@staffId AND t.transaction_type IN ('NEW_MEMBERSHIP','RENEWAL')
+        AND t.valid_start IS NOT NULL AND t.valid_end >= SYSUTCDATETIME()
+        AND t.valid_end <= @membershipEnd
+      ORDER BY t.valid_start,t.created_at,t.id`, { staffId, membershipEnd: new Date(membershipEnd) });
   }
 
   async membershipPlans() {
@@ -205,6 +304,11 @@ async staffByPhone(phone) {
       ON p.id=r.plan_id AND p.workspace_id=@workspace
       WHERE r.workspace_id=@workspace AND (r.staff_id=@staffId OR r.id=@requestId)
       ORDER BY r.created_at DESC`, { staffId, requestId });
+  }
+
+  async lockRenewalMember(staffId) {
+    await this.query(`SELECT id FROM dbo.isapi_staff WITH (UPDLOCK,HOLDLOCK)
+      WHERE id=@staffId AND workspace_id=@workspace`, { staffId });
   }
 
   async pendingRenewal(staffId) {
@@ -323,28 +427,30 @@ async staffByPhone(phone) {
     return rows.length === 1 ? rows[0] : null;
   }
 
-  async workspaces() {
+  async workspaces(fixedWorkspace = null) {
   return this.query(`
     -- The API value is used as X-Workspace and must match
     -- isapi_staff.workspace_id.  The display code is not always the
     -- database workspace identifier.
     SELECT id AS code, name
     FROM dbo.workspaces
+    WHERE @fixedWorkspace IS NULL OR id = @fixedWorkspace
     ORDER BY name
-  `);
+  `, { fixedWorkspace });
 }
 
-  async workspacesByPhone(phone) {
+  async workspacesByPhone(phone, fixedWorkspace = null) {
     return this.query(`
       SELECT DISTINCT s.workspace_id AS workspaceId,
         COALESCE(w.name, s.workspace_id) AS name
       FROM dbo.isapi_staff s
       LEFT JOIN dbo.workspaces w ON w.id = s.workspace_id OR w.code = s.workspace_id
       WHERE s.is_active=1 AND s.person_type='MEMBER'
+        AND (@fixedWorkspace IS NULL OR s.workspace_id = @fixedWorkspace)
         AND (s.whatsapp_number=@phone
           OR s.whatsapp_number='0' + SUBSTRING(@phone,3,50))
       ORDER BY name
-    `, { phone });
+    `, { phone, fixedWorkspace });
   }
 
   
@@ -395,7 +501,11 @@ async createPaymentTransaction({
       r.id,
       r.workspace_id,
       p.price_cents +
-        CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END,
+        CASE WHEN r.kind = 'REGISTER' THEN COALESCE((
+          SELECT TOP (1) fee.price_cents FROM dbo.membership_plans fee
+          WHERE fee.workspace_id = r.workspace_id AND fee.is_registration_fee = 1 AND fee.is_active = 1 AND fee.deleted_at IS NULL
+          ORDER BY fee.price_cents, fee.name, fee.id
+        ), 0) ELSE 0 END,
       @paymentMethod,
       'PENDING',
       SYSUTCDATETIME(),
@@ -440,7 +550,11 @@ async createPaymentTransaction({
         p.name AS planName,
         p.price_cents AS priceCents,
         p.price_cents +
-          CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END
+          CASE WHEN r.kind = 'REGISTER' THEN COALESCE((
+          SELECT TOP (1) fee.price_cents FROM dbo.membership_plans fee
+          WHERE fee.workspace_id = r.workspace_id AND fee.is_registration_fee = 1 AND fee.is_active = 1 AND fee.deleted_at IS NULL
+          ORDER BY fee.price_cents, fee.name, fee.id
+        ), 0) ELSE 0 END
           AS amountCents
       FROM dbo.member_app_requests r
       LEFT JOIN dbo.isapi_staff s ON s.id = r.staff_id AND s.workspace_id = r.workspace_id
@@ -474,7 +588,11 @@ async createPaymentTransaction({
         p.name AS planName,
         p.price_cents AS priceCents,
         p.price_cents +
-          CASE WHEN r.kind = 'REGISTER' THEN 6000 ELSE 0 END
+          CASE WHEN r.kind = 'REGISTER' THEN COALESCE((
+          SELECT TOP (1) fee.price_cents FROM dbo.membership_plans fee
+          WHERE fee.workspace_id = r.workspace_id AND fee.is_registration_fee = 1 AND fee.is_active = 1 AND fee.deleted_at IS NULL
+          ORDER BY fee.price_cents, fee.name, fee.id
+        ), 0) ELSE 0 END
           AS amountCents
       FROM dbo.member_app_requests r
       LEFT JOIN dbo.isapi_staff s ON s.id = r.staff_id AND s.workspace_id = r.workspace_id
@@ -491,6 +609,19 @@ async createPaymentTransaction({
     `, { requestId });
 
     return rows[0] ?? null;
+  }
+
+  async claimCounterPayment(invoiceNo) {
+    const rows = await this.query(`
+      UPDATE t SET terminal_response=N'{"counterDispatch":"STARTED"}',updated_at=SYSUTCDATETIME()
+      OUTPUT inserted.amount_cents AS amountCents, inserted.terminal_invoice_no AS terminalInvoiceNo
+      FROM dbo.member_payment_transactions t
+      JOIN dbo.member_app_requests r ON r.id=t.request_id COLLATE DATABASE_DEFAULT
+        AND r.workspace_id=t.workspace_id COLLATE DATABASE_DEFAULT
+      WHERE t.workspace_id=@workspace AND t.invoice_no=@invoiceNo AND t.payment_method='NEXGO_N86'
+        AND t.payment_status='PENDING' AND t.terminal_response IS NULL AND r.status='PENDING';
+    `, { invoiceNo });
+    return rows[0];
   }
 
   async paymentTransactionByRequest(requestId) {
@@ -555,7 +686,21 @@ async createPaymentTransaction({
     return rows[0] ?? null;
   }
 
-  async paymentTransactionsForMember(staffId, requestId) {
+  async receiptDetails() {
+    const [row] = await this.query(`SELECT w.name, s.details_json AS details
+      FROM dbo.workspaces w LEFT JOIN dbo.gym_receipt_settings s ON s.workspace_id=w.id
+      WHERE w.id=@workspace`);
+    return { company: row?.name, ...JSON.parse(row?.details || '{}') };
+  }
+
+  async registrationFeeCents() {
+    const [row] = await this.query(`SELECT TOP (1) price_cents AS cents FROM dbo.membership_plans
+      WHERE workspace_id=@workspace AND is_registration_fee=1 AND is_active=1 AND deleted_at IS NULL
+      ORDER BY price_cents,name,id`);
+    return Number(row?.cents ?? 0);
+  }
+
+  async paymentTransactionsForMember(staffId, requestId, checkoutId = null) {
     return this.query(`
       SELECT TOP (100)
         t.invoice_no AS invoiceNo,
@@ -565,18 +710,37 @@ async createPaymentTransaction({
         t.payment_status AS paymentStatus,
         t.created_at AS createdAt,
         t.updated_at AS updatedAt,
+        CASE WHEN ISJSON(t.terminal_response) = 1 THEN JSON_VALUE(t.terminal_response, '$.environment') END AS paymentEnvironment,
+        CASE WHEN ISJSON(t.terminal_response) = 1 THEN JSON_QUERY(t.terminal_response, '$.receipt') END AS receiptSnapshot,
+        CASE WHEN ISJSON(t.terminal_response) = 1 THEN JSON_VALUE(t.terminal_response, '$.verifiedAt') END AS verifiedAt,
+        w.name AS gymName,
+        settings.details_json AS receiptSettings,
+        CASE WHEN @checkoutId IS NULL THEN sale.receipt_json END AS gymReceipt,
+        CASE WHEN @checkoutId IS NULL THEN sale.paid_at END AS gymReceiptPaidAt,
+        CASE WHEN @checkoutId IS NULL THEN sale.refunded_at END AS gymReceiptRefundedAt,
+        r.full_name AS customerName,
+        r.status AS membershipApprovalStatus,
         r.kind,
-        p.name AS planName
+        p.name AS planName,
+        COALESCE(p.duration_value,p.duration_days) AS durationValue,
+        p.duration_unit AS durationUnit
       FROM dbo.member_payment_transactions t
       INNER JOIN dbo.member_app_requests r
-        ON r.id = t.request_id AND r.workspace_id = t.workspace_id
+        ON r.id = t.request_id COLLATE DATABASE_DEFAULT
+       AND r.workspace_id = t.workspace_id COLLATE DATABASE_DEFAULT
+      INNER JOIN dbo.workspaces w ON w.id=r.workspace_id
+      LEFT JOIN dbo.gym_receipt_settings settings ON settings.workspace_id=r.workspace_id
+      LEFT JOIN dbo.gym_sales sale ON sale.workspace_id=r.workspace_id AND sale.id=r.id
+        AND sale.staff_id=r.staff_id AND sale.source='MEMBERSHIP'
       LEFT JOIN dbo.membership_plans p
         ON p.id = r.plan_id AND p.workspace_id = r.workspace_id
       WHERE t.workspace_id = @workspace
         AND ((@staffId IS NOT NULL AND r.staff_id = @staffId)
           OR (@requestId IS NOT NULL AND r.id = @requestId))
+        AND (@checkoutId IS NULL OR (r.id = @checkoutId AND r.kind = 'RENEW'
+          AND t.payment_status = 'PAID' AND t.payment_method = 'HITPAY'))
       ORDER BY t.created_at DESC, t.id DESC;
-    `, { staffId, requestId });
+    `, { staffId, requestId, checkoutId });
   }
 
   async reservePaymentRequest(requestId, invoiceNo) {

@@ -3,10 +3,33 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upload Receipt - SMART GYM</title>
+    <title>Membership Receipt - SMART GYM</title>
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/portal-dark.css?v=receipt-actions-3">
     <script src="js/config.js"></script>
     <script>const API_BASE_URL = window.MEMBER_API_BASE_URL || "";</script>
+    <style>
+        #printableReceipt { width: 80mm; max-width: 100%; box-sizing: border-box; margin: 1rem auto; padding: 4mm; border: 1px solid #ddd; background: white; color: #111; text-align: left; font: 11px/1.35 Arial,sans-serif; overflow-wrap: anywhere; }
+        #printableReceipt p { margin: 0; }
+        .receipt-header { text-align: center; white-space: pre-line; }
+        .receipt-header h2 { font-size: 16px; margin: 4px 0; }
+        #receiptCompany { font-size: 13px; }
+        .receipt-pair { display: flex; justify-content: space-between; gap: 6px; }
+        .receipt-pair > :last-child { text-align: right; flex-shrink: 0; }
+        .receipt-meta, .receipt-count, .receipt-totals { border-top: 1px solid; padding-top: 4px; margin-top: 4px; }
+        #printableReceipt table { width: 100%; margin: 5px 0; }
+        #printableReceipt td, #printableReceipt th { text-align: right; padding: 2px; vertical-align: top; }
+        #printableReceipt td:first-child, #printableReceipt th:first-child { text-align: left; }
+        #printableReceipt td:not(:first-child) { white-space: nowrap; }
+        .receipt-totals { border-bottom: 1px solid; padding-bottom: 4px; font-size: 13px; }
+        #printableReceipt footer { margin-top: 14px; }
+        @media print {
+            body { background: white; margin: 0; }
+            body *:not(:has(#printableReceipt), #printableReceipt, #printableReceipt *) { display: none !important; }
+            body :has(#printableReceipt) { display: block !important; min-height: 0; margin: 0; padding: 0; max-width: none; border: 0; box-shadow: none; }
+            #printableReceipt { margin: 0; border: 0; }
+        }
+    </style>
 </head>
 <body>
     <div class="login-container">
@@ -16,19 +39,53 @@
         class="gym-logo"
     >
         <div class="gym-title"><h1>SMART GYM</h1><p>Member Portal</p></div>
-        <div class="login-card">
+        <div class="login-card receipt-page-card">
             <h1>Receipt</h1>
-            <p class="subtitle" id="receiptSubtitle">Your HitPay payment was successful. Upload your receipt and submit your membership.</p>
-            <form id="receiptForm">
-                <label for="receipt">Payment Receipt</label>
-                <input id="receipt" type="file" accept="image/jpeg,image/png,image/webp" required>
-                <p class="photo-help">JPEG, PNG or WebP, maximum 5 MB.</p>
-                <img id="receiptPreview" alt="Receipt preview" hidden style="width:100%;max-height:320px;object-fit:contain;margin:12px 0;border-radius:10px">
-                <button type="submit" id="submitReceipt">Submit Membership</button>
-            </form>
-            <p id="receiptMessage" role="status" aria-live="polite">Your registration will be reviewed after submission.</p>
+            <p class="subtitle" id="receiptSubtitle">Verify your payment to view your receipt.</p>
+            <section id="printableReceipt" hidden aria-label="Payment receipt">
+                <header class="receipt-header">
+                    <p id="receiptCompany"></p>
+                    <p id="receiptRegistration"></p>
+                    <p id="receiptAddress"></p>
+                    <p id="receiptSst"></p>
+                    <h2 id="receiptHeading">INVOICE</h2>
+                </header>
+                <div class="receipt-meta">
+                    <div class="receipt-pair"><strong id="receiptInvoice"></strong><span id="receiptDate"></span></div>
+                    <p id="receiptCustomer"></p>
+                    <p id="receiptReference" hidden></p>
+                </div>
+                <table>
+                    <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">U.Price</th><th scope="col">Amount RM</th></tr></thead>
+                    <tbody id="receiptItems"></tbody>
+                </table>
+                <div class="receipt-count receipt-pair"><strong id="receiptCount"></strong><span id="receiptTaxLegend"></span></div>
+                <div id="receiptBreakdown"></div>
+                <div class="receipt-totals">
+                    <div class="receipt-pair"><strong>Total Due RM</strong><strong id="receiptTotal"></strong></div>
+                    <div class="receipt-pair"><strong id="receiptMethod"></strong><strong id="receiptAmount"></strong></div>
+                    <div class="receipt-pair"><strong>Change</strong><strong id="receiptChange">0.00</strong></div>
+                </div>
+                <p id="receiptNote"></p>
+                <footer><strong>Please Come Again!</strong><br><span id="receiptDateTime"></span></footer>
+            </section>
+            <p id="receiptMessage" role="status" aria-live="polite"></p>
+            <aside id="sandboxRenewalPreview" class="renewal-period-notice" hidden>
+                <h2>Membership extension preview</h2>
+                <dl>
+                    <div><dt>Currently paid through</dt><dd id="sandboxCurrentExpiry"></dd></div>
+                    <div><dt>Projected expiry</dt><dd id="sandboxProjectedExpiry"></dd></div>
+                </dl>
+                <p id="sandboxRenewalCount"></p>
+            </aside>
+            <nav class="receipt-actions" aria-label="Receipt actions">
+                <button type="button" id="printReceipt" hidden>Print receipt</button>
+                <a id="receiptBack" class="receipt-back-link" href="dashboard.html">Back to dashboard</a>
+                <a id="renewAgain" href="membership.html" hidden>Renew again</a>
+            </nav>
         </div>
     </div>
-    <script src="js/receipt.js"></script>
+    <script src="js/renewal-period.js"></script>
+    <script src="js/receipt.js?v=direct-payment-1"></script>
 </body>
 </html>

@@ -464,8 +464,6 @@ export async function sendSaleToTerminal(
 ) {
   const message = buildSaleMessage(amountCents, invoice);
 
-  console.log('[NEXGO DEBUG] Request:', message);
-
   try {
     const response = await axios.post(terminalUrl, message, {
       headers: { 'Content-Type': 'text/plain' },
@@ -474,9 +472,6 @@ export async function sendSaleToTerminal(
     });
 
     const rawResponse = String(response.data).trim();
-
-    console.log('[NEXGO DEBUG] HTTP status:', response.status);
-    console.log('[NEXGO DEBUG] Raw response:', JSON.stringify(rawResponse));
 
     const parsed = parseSaleResponse(rawResponse, amountCents);
 

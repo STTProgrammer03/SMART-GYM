@@ -9,13 +9,14 @@
     <link rel="icon" type="image/png" href="assets/smart-gym-favicon.png">
 
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/portal-dark.css?v=3">
 </head>
 
 <body>
 
-    <div class="login-container">
+    <main class="login-container portal-login-layout">
 
-        <div class="gym-title">
+        <div class="gym-title portal-brand">
 
     <img
         src="assets/logo.png"
@@ -23,27 +24,25 @@
         class="gym-logo"
     >
 
-    <h2>SMART GYM</h2>
-
-    <p>Member Portal</p>
+    <p class="brand-label">SMART GYM · Member Portal</p>
+    <h2 id="portalGymName">SMART GYM</h2>
 
 </div>
 
         <div class="login-card">
 
 
-            <h1>Member Login</h1>
+            <h1 id="portalActionTitle">Member Login</h1>
 
-           <p class="subtitle">
+           <p class="subtitle" id="loginSubtitle">
     Sign in with your registered email address.
 </p>
 
 <div class="gym-selection">
-    <label for="gymSearch">Choose Your Gym</label>
-    <div class="gym-autocomplete">
-        <input type="search" id="gymSearch" placeholder="Search your gym name..." autocomplete="off" aria-autocomplete="list" aria-controls="gymSuggestions">
-        <div id="gymSuggestions" class="gym-suggestions" role="listbox" hidden></div>
-    </div>
+    <label for="gymSelect">Choose Your Gym</label>
+    <select id="gymSelect" disabled>
+                        <option value="">Loading gyms...</option>
+                    </select>
     <button type="button" id="confirmGymButton" disabled>Confirm Gym</button>
 </div>
 
@@ -62,6 +61,39 @@
 
 </form>
 
+<section id="pinLoginPanel" hidden>
+    <form id="pinLoginForm">
+        <label for="memberIdentifier">Phone number</label>
+        <input id="memberIdentifier" type="tel" inputmode="tel" autocomplete="username" maxlength="32" required>
+        <label for="memberPin">PIN</label>
+        <input id="memberPin" type="password" autocomplete="current-password" inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8" required>
+        <button type="submit">Sign in</button>
+    </form>
+    <details>
+        <summary>Set or reset PIN</summary>
+        <form id="pinSetupForm">
+            <p>Verify your registered email once to set a PIN.</p>
+            <label for="pinEmail">Registered email</label>
+            <input id="pinEmail" type="email" autocomplete="email" required>
+            <button type="button" id="sendPinCode">Send email code</button>
+            <label for="pinOtp">Email code</label>
+            <input id="pinOtp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+            <label for="newPin">New PIN (6 to 8 digits)</label>
+            <input id="newPin" type="password" autocomplete="new-password" inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8" required>
+            <button type="submit">Save PIN</button>
+        </form>
+    </details>
+</section>
+
+<form id="memberSignInForm" hidden>
+    <div id="signInMemberIdField">
+        <label for="signInMemberId">Member ID</label>
+        <input id="signInMemberId" autocomplete="username" maxlength="128" required>
+    </div>
+    <label for="signInPhone">Phone number</label>
+    <input id="signInPhone" type="tel" autocomplete="tel" maxlength="32" required>
+    <button type="submit">Sign in</button>
+</form>
 <p id="message" role="status" aria-live="polite"></p>
 
             <div class="register-section">
@@ -76,10 +108,11 @@
 
         </div>
 
-    </div>
+    </main>
 
 <script src="js/config.js"></script>
-<script src="js/login.js?v=email-otp-1"></script>
+<script src="js/login.js?v=phone-only-preview-1"></script>
+<script src="js/pin-login.js?v=phone-1"></script>
 
 </body>
 </html>

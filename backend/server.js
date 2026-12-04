@@ -10,6 +10,7 @@ import {
 } from './config.js';
 import { createDatabase, connectionError } from './database.js';
 import { createApp } from './app.js';
+import { servePortalFile } from './portal-files.js';
 import { MemberRepository } from './member-repository.js';
 import { MemberService } from './member-service.js';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,9 @@ try {
     config = serverConfig(env);
     otp = otpConfig(env);
     hitpay = hitPayConfig(env);
+    if (dbConfig.localBackup && hitpay.environment !== 'sandbox') {
+      throw new Error('The local backup preview requires HitPay Sandbox.');
+    }
     if (localLiveDevelopment.enabled && hitpay.environment !== 'sandbox') {
       throw new Error('Approved local live-database development requires HITPAY_ENV=sandbox.');
     }
@@ -66,10 +70,33 @@ try {
   if (dbConfig && config) {
     pool = createDatabase(dbConfig);
     await pool.connect();
+    let gymName;
+    if (config.fixedWorkspace) {
+      const result = await pool.request().input('id', config.fixedWorkspace)
+        .query('SELECT id, name FROM dbo.workspaces WHERE id=@id');
+      if (!result.recordset.length) throw new Error('MEMBER_FIXED_WORKSPACE_ID was not found in the configured database.');
+      gymName = result.recordset[0].name;
+    }
+    if (config.pinLogin) {
+      await pool.request().query('SELECT TOP (0) staff_id FROM dbo.member_app_pins');
+    }
     const serviceByWorkspace = new Map();
     const emailService = createEmailService(env);
+    const phoneOnly = env.MEMBER_PHONE_ONLY === 'true' && dbConfig.windowsAuthentication
+      && env.DB_DATABASE === 'UFitnessACM_Export';
+    const counterSecret = config.fixedWorkspace && env.NEXGO_TERMINAL_URL?.trim()
+      && /^[a-f0-9]{64}$/.test(env.MEMBER_COUNTER_SECRET ?? '') ? env.MEMBER_COUNTER_SECRET : undefined;
     const server = createApp({
       origins: config.origins,
+      staticFiles: (path, request, response) => servePortalFile(path, request, response, {
+        workspaceId: config.fixedWorkspace, gymName, pinLogin: config.pinLogin, renewalLookup: config.renewalLookup,
+        autoActivation: env.MEMBER_AUTO_ACTIVATION === 'true' && hitpay.environment === 'production',
+        counterPayments: Boolean(counterSecret),
+        phoneOnly,
+      }),
+      fixedWorkspace: config.fixedWorkspace,
+      counterSecret,
+      publicPortal: Boolean(env.MEMBER_PORTAL_PUBLIC_URL),
       webhookSalt: hitpay.webhookSalt,
       findHitPayWorkspace: async (paymentRequestId) => {
         const result = await pool.request()
@@ -97,7 +124,7 @@ try {
           expectedTerminalInvoiceHex,
           nexgo.terminalUrl
         ),
-      nexgoUatEnabled: localLiveDevelopment.enabled
+      nexgoUatEnabled: localLiveDevelopment.enabled || dbConfig.localBackup || env.MEMBER_PORTAL_PUBLIC_URL
         ? false
         : env.NEXGO_UAT_ENABLED === 'true',
       nexgoMaxTestAmountCents: Number(env.NEXGO_MAX_TEST_AMOUNT_CENTS),
@@ -113,9 +140,15 @@ try {
             {
               sendOtp: emailService.sendRegistrationOtp,
               sendPaymentSuccessful: emailService.sendPaymentSuccessful,
-              sendSaleToTerminal: (amountCents, invoice) =>
+              sendSaleToTerminal: hitpay.environment === 'sandbox' || env.MEMBER_PORTAL_PUBLIC_URL ? undefined : (amountCents, invoice) =>
                 sendSaleToTerminal(amountCents, invoice, nexgo.terminalUrl),
               hitPayClient,
+              sandboxPayments: hitpay.environment === 'sandbox',
+              counterPayments: Boolean(counterSecret),
+              phoneOnly,
+              fixedWorkspace: config.fixedWorkspace,
+              pinSecret: config.pinLogin ? config.pinSecret : undefined,
+              renewalLookup: config.renewalLookup,
               controlledHitPayTest,
               globalMemberByEmail: (email, workspace) => workspace
                 ? new MemberRepository(pool, workspace).staffByEmail(email).then((staff) => staff ? [{ ...staff, workspaceId: workspace }] : [])
@@ -137,6 +170,7 @@ try {
     server.listen(config.port, '127.0.0.1', () => {
       console.log(`Database connection check: http://localhost:${config.port}/api/health`);
       console.log(`Member API ready for workspace: ${config.workspace}`);
+      if (dbConfig.localBackup) console.log('Database: GymACM_BackupPreview (local restored backup)');
     });
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, () => {

@@ -1,7 +1,4 @@
-const API_BASE_URL =
-    ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname)
-        ? "http://localhost:3000"
-        : "https://membership-api.smartgogo.net";
+const API_BASE_URL = window.MEMBER_API_BASE_URL ?? "";
 const token = sessionStorage.getItem("memberToken");
 const workspace = sessionStorage.getItem("workspace");
 const message = document.getElementById("paymentMessage");
@@ -13,7 +10,7 @@ let allPayments = [];
 if (!token) window.location.replace("index.html");
 
 function money(cents) { return "RM " + (Number(cents || 0) / 100).toFixed(2); }
-function date(value) { return value ? new Date(value).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" }) : "-"; }
+function date(value) { return value ? new Date(value).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kuala_Lumpur" }) : "-"; }
 function label(value) { return String(value || "UNKNOWN").replaceAll("_", " "); }
 
 function renderPayments() {
@@ -35,17 +32,28 @@ function renderPayments() {
         invoice.textContent = "Invoice: " + label(payment.invoiceNo);
         const meta = document.createElement("p");
         meta.className = "payment-meta";
-        meta.textContent = "▣ " + date(payment.createdAt) + " · " + label(payment.paymentMethod);
+        meta.textContent = date(payment.createdAt) + " / " +
+            (payment.paymentEnvironment === "sandbox" ? "HitPay Sandbox" : label(payment.paymentMethod));
         const amount = document.createElement("strong");
         amount.className = "payment-amount";
         amount.textContent = money(payment.amountCents);
         const badge = document.createElement("span");
         badge.className = "payment-status-badge";
         badge.textContent = label(payment.paymentStatus);
-        const arrow = document.createElement("span");
-        arrow.className = "payment-arrow";
-        arrow.textContent = "›";
-        item.append(title, invoice, meta, amount, badge, arrow);
+        const details = document.createElement("div");
+        details.className = "payment-item-details";
+        details.append(title, invoice, meta);
+        const totals = document.createElement("div");
+        totals.className = "payment-item-total";
+        totals.append(amount, badge);
+        if (payment.paymentStatus === "PAID" && payment.paymentMethod === "HITPAY" && payment.requestId) {
+            const receipt = document.createElement("a");
+            receipt.className = "payment-receipt-link";
+            receipt.href = "receipt.html?requestId=" + encodeURIComponent(payment.requestId);
+            receipt.textContent = "View receipt";
+            totals.append(receipt);
+        }
+        item.append(details, totals);
         return item;
     }));
 }
@@ -68,22 +76,7 @@ async function loadPayments() {
         document.getElementById("pendingCount").textContent = allPayments.filter(p => p.paymentStatus === "PENDING").length;
         document.getElementById("unknownCount").textContent = allPayments.filter(p => !["PAID", "PENDING", "FAILED"].includes(p.paymentStatus)).length;
         renderPayments();
-        /*
-        list.replaceChildren(...allPayments.map(payment => {
-            const item = document.createElement("div");
-            item.className = "dashboard-section payment-history-item";
-            item.dataset.status = String(payment.paymentStatus || "UNKNOWN").toLowerCase();
-            const title = document.createElement("h3");
-            title.textContent = label(payment.planName || payment.kind || "Membership Payment");
-            const amount = document.createElement("p");
-            amount.textContent = `${money(payment.amountCents)} · ${label(payment.paymentStatus)}`;
-            const details = document.createElement("p");
-            details.textContent = `${label(payment.paymentMethod)} · ${date(payment.createdAt)}`;
-            const invoice = document.createElement("p");
-            invoice.textContent = `Invoice: ${label(payment.invoiceNo)}`;
-            item.append(title, amount, details, invoice);
-            return item;
-        }));*/
+
     } catch (error) { message.textContent = error.message; }
 }
 loadPayments();

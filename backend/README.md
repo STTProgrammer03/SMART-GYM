@@ -142,3 +142,72 @@ always rolls them back, and removes test images. It covers registration, login,
 profile updates, renewal, reads, logout, session expiry and workspace isolation.
 
 Driver reference: https://tediousjs.github.io/node-mssql/
+# Server deployment
+
+## Gym Story on the company server
+
+Use `.env.gymstory.example` as the starting point for the server's private
+`backend/.env`. Use Gym Story's confirmed HTTPS hostname for
+`MEMBER_PORTAL_PUBLIC_URL`. Set a dedicated port (3106 in the example) and
+configure that hostname in the company's reverse proxy to forward both the
+website and API to the same loopback port. Run the process separately from
+existing membership deployments, for example with PM2 name
+`gym-story-member-portal`.
+
+Set the SQL connection to the database Gym Story staff currently use. If that
+database is on the gym PC, arrange private connectivity from the company server
+and a dedicated SQL login before starting the portal. The remote connection
+uses SQL authentication. For the explicitly selected company GymACM database,
+set `ALLOW_LIVE_DATABASE=true` on the company server. Confirm the database has
+the checkout schema and the fixed Gym Story workspace before opening access.
+
+Run `npm ci` from `backend`, then
+`pm2.cmd start server.js --name gym-story-member-portal`. Test
+`http://127.0.0.1:3106/api/health` on the company server, then verify the public
+HTTPS hostname, Gym Story branding, and OTP before sending the link to members.
+The template uses HitPay Sandbox and leaves the Gym Story PayOne terminal
+unconfigured until its integration is available.
+
+Start the backend with `npm ci` and `npm start` from this directory. Keep
+`member-website` alongside `backend` in the shipped folder. The backend serves
+the site and `/api` on the same loopback port (default 3000). Point the
+reverse proxy or tunnel at that port and set `MEMBER_PORTAL_PUBLIC_URL` to the
+site's HTTPS address.
+
+For a company deployment, set `DB_SERVER`, `DB_PORT`, `DB_USER`, and
+`DB_PASSWORD` to the company SQL settings, `DB_DATABASE=GymACM`, and
+`DB_TRUSTED_CONNECTION=false`. The known live GymACM endpoint also requires
+`ALLOW_LIVE_DATABASE=true` in the deployment environment.
+
+For the gym PCs, install Microsoft ODBC Driver 18 and run the backend under a
+Windows account with access to the same local database as the counter app.
+Use `DB_SERVER=lpc:localhost`, `DB_TRUSTED_CONNECTION=true`, and the
+matching `DB_DATABASE`. On a local Windows SQL instance with a self-signed
+certificate, `DB_TRUST_SERVER_CERTIFICATE=true` allows that certificate while
+keeping encryption enabled.
+
+| Gym | Database | MEMBER_FIXED_WORKSPACE_ID |
+| --- | --- | --- |
+| Gym Story | `GymStoryACM_Imported` | `5d3b2ae7-e04a-4142-b447-757c8e238f7e` |
+| U Fitness | Match the counter app's actual DB_NAME | `073aebf7-8fa1-4c21-9fd3-e988c5ce81b6` |
+
+For the U Fitness portal, set `MEMBER_FIXED_WORKSPACE_ID` to the U Fitness ID
+above, `MEMBER_RENEWAL_LOOKUP=true` and `MEMBER_PIN_LOGIN=false`. Phone number
+and Member ID grant a one-hour renewal-only session. Profile, payment history
+and receipt access require email verification. Apply
+`migrations/004-checkout-before-receipt.sql` to the U Fitness counter database
+before testing registration or renewal checkout.
+
+For automatic processing after verified production HitPay payments, set
+`ACS_PORTAL_AUTO_ACTIVATION_WORKSPACE_ID` and
+`ACS_PORTAL_AUTO_ACTIVATION_DEVICE_IDS` (comma-separated terminal IDs) on
+the counter app. Keep its background workers running. Set
+`MEMBER_AUTO_ACTIVATION=true` on the portal for the matching status messages.
+New registrations use the next available number after the latest numeric
+Member ID. Check the selected terminals and pending paid requests before
+enabling automatic processing on the gym server.
+
+Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` on each server. Use
+`HITPAY_ENV=sandbox` while testing payment flows. Start by checking
+`/api/health`, the gym picker and the plans. Use an email address you control
+to verify registration and renewal before publishing a QR.

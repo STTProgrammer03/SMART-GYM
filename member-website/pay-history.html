@@ -5,28 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Payment Transactions</title>
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/portal-dark.css?v=payments-1">
 </head>
 <body>
-    <div class="dashboard-container payment-page">
-        <div class="dashboard-header">
-            <img src="assets/logo.png" alt="U FITNESS GYM Logo" class="gym-logo">
-            <div class="payment-title-row"><span class="payment-title-icon">▣</span><h1>Payment History</h1></div>
-            <p>Your payment transactions and membership records</p>
-        </div>
-        <div class="dashboard-card">
-            <button class="payment-back-button" type="button" onclick="window.location.href='dashboard.html'">← Back to Dashboard</button>
-            <div class="payment-summary"><div><strong id="totalCount">0</strong><small>Total Transactions</small></div><div class="summary-paid"><strong id="paidCount">0</strong><small>Paid</small></div><div class="summary-pending"><strong id="pendingCount">0</strong><small>Pending</small></div><div class="summary-unknown"><strong id="unknownCount">0</strong><small>Unknown</small></div></div>
-            <div class="payment-filters"><input id="paymentSearch" type="search" placeholder="Search by invoice number..."><select id="paymentStatusFilter"><option value="ALL">All Status</option><option value="PAID">Paid</option><option value="PENDING">Pending</option><option value="FAILED">Failed</option><option value="UNKNOWN">Unknown</option></select></div>
-            <button id="downloadPayments" class="payment-download-button" type="button" aria-label="Download payment history">↓</button>
+    <main class="dashboard-container payment-page">
+        <header class="payment-page-header">
+            <a href="dashboard.html" class="payment-back-button">Back to dashboard</a>
+            <h1>Payment history</h1>
+        </header>
+        <section class="dashboard-card" aria-label="Payments">
+            <div class="payment-summary">
+                <div><strong id="totalCount">0</strong><small>Total</small></div>
+                <div class="summary-paid"><strong id="paidCount">0</strong><small>Paid</small></div>
+                <div class="summary-pending"><strong id="pendingCount">0</strong><small>Pending</small></div>
+                <div class="summary-unknown"><strong id="unknownCount">0</strong><small>Unknown</small></div>
+            </div>
+            <div class="payment-filters">
+                <input id="paymentSearch" type="search" placeholder="Search invoice number" aria-label="Search invoice number">
+                <select id="paymentStatusFilter" aria-label="Payment status">
+                    <option value="ALL">All statuses</option>
+                    <option value="PAID">Paid</option>
+                    <option value="PENDING">Pending</option>
+                    <option value="FAILED">Failed</option>
+                    <option value="UNKNOWN">Unknown</option>
+                </select>
+                <button id="downloadPayments" class="payment-download-button" type="button">Download CSV</button>
+            </div>
             <p id="paymentMessage" class="payment-message" role="status">Loading your transactions...</p>
             <div id="paymentList"></div>
-        </div>
-    </div>
-    <script>
-        const downloadButton = document.getElementById("downloadPayments");
-        downloadButton.textContent = "Download Transaction";
-    </script>
+        </section>
+    </main>
     <script src="js/config.js"></script>
-    <script src="js/payments.js"></script>
+    <script src="js/payments.js?v=history-1"></script>
 </body>
 </html>

@@ -14,6 +14,10 @@
     "test": "node --test backend.test.js member-service.test.js whatsapp.test.js"
   },
   "dependencies": {
+    "axios": "^1.21.1",
     "mssql": "^12.7.2"
+  },
+  "optionalDependencies": {
+    "msnodesqlv8": "^5.5.0"
   }
 }

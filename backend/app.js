@@ -1,9 +1,13 @@
 import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { ApiError } from './member-service.js';
 import { verifyHitPayWebhookSignature } from './hitpay.js';
 
 export function createApp({
   origins,
+  staticFiles,
+  fixedWorkspace,
+  publicPortal,
   webhookSalt,
   findHitPayWorkspace,
   checkDatabase,
@@ -13,8 +17,10 @@ export function createApp({
   sendVoidToTerminal,
   nexgoUatEnabled,
   nexgoMaxTestAmountCents,
+  counterSecret,
   controlledHitPayTest = { enabled: false }
 }) {
+  let counterInProgress = false;
   return createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('Cache-Control', 'no-store');
@@ -36,10 +42,48 @@ export function createApp({
       return response.end();
     }
     const path = new URL(request.url, 'http://localhost').pathname;
-    if (controlledHitPayTest.enabled && [
+    if (path === '/api/counter/dispatch' && request.method === 'POST') {
+      const provided = Buffer.from(request.headers.authorization ?? '');
+      const expected = Buffer.from(`Bearer ${counterSecret ?? ''}`);
+      if (!fixedWorkspace || !counterSecret || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)
+        || provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+        return send(403, { error: 'Counter access denied.' });
+      }
+      const invoice = new URL(request.url, 'http://localhost').searchParams.get('invoice');
+      if (!/^N[a-f0-9]{32}$/.test(invoice ?? '') || request.headers['x-workspace'] !== fixedWorkspace) {
+        return send(400, { error: 'Invalid counter payment reference.' });
+      }
+      if (counterInProgress) return send(409, { error: 'The terminal is busy.' });
+      const repo = members(fixedWorkspace).repo;
+      counterInProgress = true;
+      try {
+        const payment = await repo.claimCounterPayment(invoice);
+        if (!payment) return send(409, { error: 'Payment has already been sent or is no longer payable.' });
+        let status = 'UNKNOWN';
+        let details = { provider: 'NEXGO', counterDispatch: 'UNCONFIRMED' };
+        try {
+          const terminal = await sendSaleToTerminal(payment.amountCents, payment.terminalInvoiceNo);
+          if (terminal.paymentConfirmed === true) {
+            status = 'PAID';
+            details = { provider: 'NEXGO', counterDispatch: 'APPROVED', verifiedAt: new Date().toISOString() };
+          }
+        } catch {
+          // A timeout can occur after the terminal accepts the payment.
+        }
+        const saved = await repo.updatePaymentTransaction({ invoiceNo: invoice, paymentStatus: status, terminalResponse: details });
+        if (!saved) return send(503, { error: 'Could not save the result. Reconcile on the terminal before retrying.' });
+        return send(200, { status });
+      } catch {
+        return send(503, { error: 'Counter payment could not be confirmed. Check the terminal before retrying.' });
+      } finally {
+        counterInProgress = false;
+      }
+    }
+    if (staticFiles && !path.startsWith('/api/') && await staticFiles(path, request, response)) return;
+    if ((publicPortal || controlledHitPayTest.enabled) && [
       '/api/nexgo/sale-test', '/api/nexgo/void-test', '/api/nexgo/echo'
     ].includes(path)) {
-      return send(403, { success: false, message: 'NEXGO is disabled during the controlled HitPay test.' });
+      return send(403, { success: false, message: 'NEXGO test endpoints are disabled for this portal.' });
     }
         if (path === '/api/nexgo/sale-test' && request.method === 'POST') {
                 const isLocalRequest =
@@ -309,6 +353,9 @@ if (path === '/api/health' && request.method === 'GET') {
       if (!members) return send(503, { error: 'Member API setup is not complete. Database tables must be mapped first.' });
       try {
         const workspace = request.headers['x-workspace'];
+        if (fixedWorkspace && workspace && workspace !== fixedWorkspace) {
+          return send(403, { error: 'This portal serves a different gym.' });
+        }
         const scopedMembers = typeof members === 'function' ? members(workspace || undefined) : members;
         const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
         let result;
@@ -316,7 +363,7 @@ if (path === '/api/health' && request.method === 'GET') {
           const requestUrl = new URL(request.url, 'http://localhost');
           const view = requestUrl.searchParams.get('view');
           const viewToken = view === 'workspace-for-phone' ? requestUrl.searchParams.toString() : token;
-          result = await scopedMembers.get(view, viewToken);
+          result = await scopedMembers.get(view, viewToken, requestUrl.searchParams.get('requestId'));
         } else if (request.method === 'POST') {
           const contentType = request.headers['content-type'] ?? '';
           if (!contentType.startsWith('multipart/form-data;')) throw new ApiError(415, 'Multipart form data is required.');

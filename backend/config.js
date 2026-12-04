@@ -37,6 +37,27 @@ export function localLiveDevelopmentConfig(env) {
 }
 
 export function databaseConfig(env) {
+  if (env.LOCAL_BACKUP_PREVIEW === 'true') {
+    if (env.DB_SERVER !== 'lpc:localhost' || env.DB_DATABASE !== 'GymACM_BackupPreview') {
+      throw new Error('Local backup preview requires GymACM_BackupPreview on local SQL Server.');
+    }
+    return {
+      localBackup: true,
+      connectionString: 'Driver={ODBC Driver 18 for SQL Server};Server=lpc:localhost;Database=GymACM_BackupPreview;Trusted_Connection=Yes;Encrypt=No;TrustServerCertificate=Yes;',
+    };
+  }
+  if (boolean(env.DB_TRUSTED_CONNECTION, 'DB_TRUSTED_CONNECTION', false)) {
+    const server = env.DB_SERVER?.trim();
+    const database = env.DB_DATABASE?.trim();
+    if (server !== 'lpc:localhost' || !database || !/^[A-Za-z0-9_-]+$/.test(database)) {
+      throw new Error('Windows Authentication requires DB_SERVER=lpc:localhost and a valid local DB_DATABASE.');
+    }
+    const trustCertificate = boolean(env.DB_TRUST_SERVER_CERTIFICATE, 'DB_TRUST_SERVER_CERTIFICATE', false);
+    return {
+      windowsAuthentication: true,
+      connectionString: `Driver={ODBC Driver 18 for SQL Server};Server=lpc:localhost;Database=${database};Trusted_Connection=Yes;Encrypt=Yes;TrustServerCertificate=${trustCertificate ? 'Yes' : 'No'};`,
+    };
+  }
   for (const key of ['DB_SERVER', 'DB_USER', 'DB_PASSWORD', 'DB_DATABASE']) {
     if (!env[key]?.trim()) {
       throw new Error(`Set ${key} in backend/.env before connecting.`);
@@ -67,11 +88,30 @@ export function databaseConfig(env) {
 }
 
 export function serverConfig(env) {
+  const fixedWorkspace = env.MEMBER_FIXED_WORKSPACE_ID?.trim();
+  const pinLogin = boolean(env.MEMBER_PIN_LOGIN, 'MEMBER_PIN_LOGIN', false);
+  const renewalLookup = boolean(env.MEMBER_RENEWAL_LOOKUP, 'MEMBER_RENEWAL_LOOKUP', false);
+  if (renewalLookup && (!fixedWorkspace || pinLogin)) {
+    throw new Error('Renewal lookup requires a fixed workspace and PIN login disabled.');
+  }
+  const pinSecret = env.MEMBER_PIN_SECRET?.trim();
+  if (pinLogin && (!fixedWorkspace || !pinSecret || pinSecret.length < 32)) {
+    throw new Error('PIN login requires a fixed workspace and a MEMBER_PIN_SECRET of at least 32 characters.');
+  }
+  const publicOrigin = env.MEMBER_PORTAL_PUBLIC_URL?.trim();
+  const origins = (env.WEBSITE_ORIGINS || 'http://localhost:8080,http://127.0.0.1:8080,http://localhost:52490,http://192.168.2.165:52490,https://still-minutia-457413-n5.web.app')
+    .split(',').map((value) => value.trim()).filter(Boolean);
+  if (publicOrigin) origins.push(new URL(publicOrigin).origin);
+  const listenPort = port(env.PORT, 'PORT', 3000);
+  origins.push(`http://localhost:${listenPort}`, `http://127.0.0.1:${listenPort}`);
   return {
-    workspace: env.MEMBER_WORKSPACE_ID?.trim() || 'legacy-workspace',
-    port: port(env.PORT, 'PORT', 3000),
-   origins: (env.WEBSITE_ORIGINS || 'http://localhost:8080,http://127.0.0.1:8080,http://localhost:52490,http://192.168.2.165:52490')
-      .split(',').map((value) => value.trim()).filter(Boolean),
+    workspace: fixedWorkspace || env.MEMBER_WORKSPACE_ID?.trim() || 'legacy-workspace',
+    fixedWorkspace,
+    pinLogin,
+    renewalLookup,
+    pinSecret,
+    port: listenPort,
+    origins,
   };
 }
 
@@ -94,8 +134,8 @@ export function hitPayConfig(env) {
     baseUrl: environment === 'sandbox'
       ? 'https://api.sandbox.hit-pay.com'
       : 'https://api.hit-pay.com',
-    returnUrl: env.HITPAY_RETURN_URL?.trim() || '',
-    webhookUrl: env.HITPAY_WEBHOOK_URL?.trim() || '',
+    returnUrl: env.HITPAY_RETURN_URL?.trim() || (env.MEMBER_PORTAL_PUBLIC_URL ? new URL('/', env.MEMBER_PORTAL_PUBLIC_URL).href : ''),
+    webhookUrl: env.HITPAY_WEBHOOK_URL?.trim() || (env.MEMBER_PORTAL_PUBLIC_URL ? new URL('/api/hitpay/webhook', env.MEMBER_PORTAL_PUBLIC_URL).href : ''),
   };
 }
 

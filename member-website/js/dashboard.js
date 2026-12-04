@@ -1,7 +1,4 @@
-const API_BASE_URL =
-    ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname)
-        ? "http://localhost:3000"
-        : "https://membership-api.smartgogo.net";
+const API_BASE_URL = window.MEMBER_API_BASE_URL ?? "";
 const token = sessionStorage.getItem("memberToken");
 const workspace = sessionStorage.getItem("workspace");
 if (!token) window.location.replace("index.html");
@@ -13,6 +10,7 @@ const input = document.getElementById("photoFile");
 const byId = id => document.getElementById(id);
 let stream, selected, previewUrl, profileUrl;
 let saving = false, cameraRequest = 0;
+byId("dashboardGymName").textContent = window.MEMBER_PORTAL_SETTINGS?.gymName || "SMART GYM";
 
 async function api(view, form) {
     const response = await fetch(API_BASE_URL + "/api/member-app" + (view ? "?view=" + view : ""), {
@@ -66,20 +64,46 @@ async function loadMember() {
     try {
         const data = await (await api("me")).json();
         const member = data.member || data;
-        card.querySelector("h2").textContent = "Welcome Back, " + (member.name || "Member");
         card.querySelector(".profile-section h3").textContent = member.name || "Member";
-        card.querySelector(".profile-section p").textContent = "WhatsApp: " + (member.phone || "-");
-        byId("registrationNotice")?.remove();
-        if (!member.approved) {
-            const notice = document.createElement("div");
-            notice.id = "registrationNotice";
-            notice.className = "registration-warning";
-            const title = document.createElement("h3");
-            title.textContent = member.registrationStatus === "REJECTED" ? "Registration not approved" : "Waiting for admin approval";
-            const detail = document.createElement("p");
-            detail.textContent = "Registration ID: " + member.memberId + ". Your profile has been submitted. Membership and door access are not active.";
-            notice.append(title, detail);
-            card.querySelector(".profile-section").before(notice);
+        card.querySelector(".profile-section p").textContent = member.phone ? "WhatsApp: " + member.phone : "";
+        const membershipSection = card.querySelector(".dashboard-membership");
+        const membershipTitle = byId("dashboardMembershipTitle");
+        const membershipDetail = byId("dashboardMembershipDetail");
+        const membershipAction = byId("dashboardMembershipAction");
+        const memberId = byId("dashboardMemberId");
+        memberId.hidden = !member.approved || !member.memberId;
+        memberId.textContent = memberId.hidden ? "" : "Member ID: " + member.memberId;
+        if (member.approved) {
+            delete membershipSection.dataset.registration;
+            const now = Date.now();
+            const periods = member.membershipPeriods || [];
+            const currentPlan = periods.findLast(period =>
+                Date.parse(period.validStart) <= now && Date.parse(period.validEnd) >= now);
+            const nextPlan = periods.find(period => Date.parse(period.validStart) > now);
+            membershipTitle.textContent = currentPlan?.plan || member.membership?.plan || "Membership plans";
+            membershipDetail.textContent = member.membership
+                ? "Membership status: " + member.membership.status
+                : "Choose a plan to start your membership.";
+            if (nextPlan) {
+                const start = new Date(nextPlan.validStart).toLocaleDateString("en-MY", {
+                    dateStyle: "medium", timeZone: "Asia/Kuala_Lumpur"
+                });
+                membershipDetail.textContent += `. Upcoming: ${nextPlan.plan} starts ${start}.`;
+            }
+            membershipAction.hidden = false;
+        } else {
+            const rejected = member.registrationStatus === "REJECTED";
+            const automatic = window.MEMBER_PORTAL_SETTINGS?.autoActivation;
+            membershipSection.dataset.registration = rejected ? "rejected" : "pending";
+            membershipTitle.textContent = rejected ? "Registration not approved"
+                : member.sandboxRegistrationPaid ? "Test payment complete"
+                : automatic ? "Setting up your membership" : "Waiting for gym approval";
+            membershipDetail.textContent = rejected
+                ? "Contact the gym for help with your registration."
+                : member.sandboxRegistrationPaid ? "Your test receipt is in Payment history. Door access is not activated in this preview."
+                : automatic ? "After payment is verified, the system creates your membership and sends it to the gym terminal. Refresh to check your status."
+                : "The gym is reviewing your registration. Your membership and door access will become available after approval.";
+            membershipAction.hidden = true;
         }
         const notification = byId("membershipNotification");
 
@@ -129,11 +153,6 @@ if (notification && member.membership?.validEnd) {
     notification.textContent = "";
 }
 }
-        const membershipSection = card.querySelector(".dashboard-section");
-        membershipSection.querySelector("p").textContent = member.membership
-            ? member.membership.plan + " — " + member.membership.status
-            : member.approved ? "No membership yet. Membership selection will be added here." : "Your selected plan and payment receipt are awaiting admin approval.";
-        membershipSection.querySelector("button").disabled = !member.approved;
         card.querySelector(".photo-warning")?.remove();
         byId("profilePhotoStatus")?.remove();
         if (member.photoKey || member.memberPhotoKey) {

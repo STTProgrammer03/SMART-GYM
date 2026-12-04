@@ -1738,3 +1738,21 @@ input[type="button"]:disabled {
 .gym-suggestion { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 6px; background: transparent !important; color: #302943 !important; text-align: left; font-size: 14px; cursor: pointer; }
 .gym-suggestion:hover, .gym-suggestion:focus { background: #f0ecf8 !important; outline: none; }
 .gym-suggestion-empty { padding: 10px 12px; color: #777381; font-size: 13px; }
+
+.renewal-period-notice {
+    padding: 1rem;
+    margin: 1rem 0;
+    border: 1px solid #a7d8bc;
+    border-radius: 10px;
+    background: #eef9f2;
+    color: #16452d;
+}
+.renewal-period-notice p { margin: 0 0 .75rem; }
+.renewal-period-notice dl { margin: 0; }
+.renewal-period-notice dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .25rem 0;
+}
+.renewal-period-notice dd { margin: 0; font-weight: 700; text-align: right; }

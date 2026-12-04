@@ -80,6 +80,30 @@ test('missing password stops setup without exposing credentials', () => {
   assert.equal(config.options.trustServerCertificate, false);
 });
 
+test('gym deployment uses encrypted local Windows Authentication', () => {
+  const settings = {
+    DB_SERVER: 'lpc:localhost', DB_DATABASE: 'GymStoryACM_Imported',
+    DB_TRUSTED_CONNECTION: 'true', DB_TRUST_SERVER_CERTIFICATE: 'true',
+  };
+  const config = databaseConfig(settings);
+  assert.equal(config.windowsAuthentication, true);
+  assert.match(config.connectionString, /Trusted_Connection=Yes;Encrypt=Yes;TrustServerCertificate=Yes;/);
+  assert.throws(() => databaseConfig({ ...settings, DB_SERVER: 'sql.example.test' }), /requires DB_SERVER=lpc:localhost/);
+});
+
+test('a fixed gym portal rejects requests for a different workspace', async (t) => {
+  const server = createApp({
+    origins: [],
+    fixedWorkspace: 'gym-a',
+    members: { get: async () => ({ plans: [] }) },
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/member-app?view=plans`;
+  assert.equal((await fetch(url, { headers: { 'X-Workspace': 'gym-b' } })).status, 403);
+  assert.equal((await fetch(url, { headers: { 'X-Workspace': 'gym-a' } })).status, 200);
+});
+
 test('health, allowed origins and incomplete member routes are explicit', async (t) => {
   let fail = false;
   let queries = 0;

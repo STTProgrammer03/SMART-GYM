@@ -16,173 +16,41 @@
         rel="stylesheet"
         href="css/style.css"
     >
+    <link rel="stylesheet" href="css/portal-dark.css?v=profile-1">
 
 </head>
 
 <body>
-
-    <div class="dashboard-container">
-
-        <!-- Back Button -->
-
-        <button
-            class="back-button"
-            onclick="window.location.href='dashboard.html'"
-        >
-            ← Back
-        </button>
-
-
-        <!-- Profile Header -->
-
-        <div class="profile-page-header">
-
-            <h1>My Profile</h1>
-
-            <p>
-                View and manage your personal information.
-            </p>
-
-        </div>
-
-
-        <!-- Profile Card -->
-
-        <div class="profile-page-card">
-
-            <!-- Photo -->
-
+    <main class="dashboard-container member-profile">
+        <header class="member-profile-header">
+            <a href="dashboard.html">Back to dashboard</a>
+            <h1>My profile</h1>
+        </header>
+        <section class="profile-page-card" aria-label="Member profile">
             <div class="profile-page-photo-section">
-
                 <div class="profile-page-photo">
-
-                    <img
-                        id="profilePhoto"
-                        src=""
-                        alt="Profile Photo"
-                    >
-
-                    <span id="profileIcon">
-                        👤
-                    </span>
-
+                    <img id="profilePhoto" alt="Profile photo">
+                    <span id="profileIcon" aria-hidden="true">SG</span>
                 </div>
-
-                <h2 id="profileName">
-                    Loading...
-                </h2>
-
-                <p id="profileMemberId">
-                    Member ID: —
-                </p>
-
+                <div class="member-profile-identity">
+                    <h2 id="profileName">Loading profile...</h2>
+                    <p id="profileMemberId" hidden></p>
+                </div>
             </div>
-
-
-            <!-- Personal Information -->
-
-            <div class="profile-information">
-
-                <h3>
-                    Personal Information
-                </h3>
-
-
-                <div class="profile-info-row">
-
-                    <span>
-                        Full Name
-                    </span>
-
-                    <strong id="profileFullName">
-                        —
-                    </strong>
-
-                </div>
-
-
-                <div class="profile-info-row">
-
-                    <span>
-                        WhatsApp Number
-                    </span>
-
-                    <strong id="profilePhone">
-                        —
-                    </strong>
-
-                </div>
-
-
-                <div class="profile-info-row">
-
-                    <span>
-                        Email
-                    </span>
-
-                    <strong id="profileEmail">
-                        —
-                    </strong>
-
-                </div>
-
-
-                <div class="profile-info-row">
-
-                    <span>
-                        Date of Birth
-                    </span>
-
-                    <strong id="profileBirthDate">
-                        —
-                    </strong>
-
-                </div>
-
-
-                <div class="profile-info-row">
-
-                    <span>
-                        Member ID
-                    </span>
-
-                    <strong id="profileId">
-                        —
-                    </strong>
-
-                </div>
-
-            </div>
-
-
-            <!-- Actions -->
-
+            <dl class="profile-information">
+                <div class="profile-info-row"><dt>Phone number</dt><dd id="profilePhone"></dd></div>
+                <div class="profile-info-row"><dt>Email</dt><dd id="profileEmail"></dd></div>
+                <div class="profile-info-row"><dt>Date of birth</dt><dd id="profileBirthDate"></dd></div>
+            </dl>
             <div class="profile-actions">
-
-                <button
-    class="profile-action-button"
-    onclick="window.location.href='edit-profile.html'"
->
-    ✏️ Edit Profile
-</button>
-
-
-                <button
-                    class="profile-action-button"
-                    onclick="alert('Face Verification coming soon.')"
-                >
-                    🔐 Face Verification
-                </button>
-
+                <a href="edit-profile.html" id="profileEditLink" class="profile-action-button">Edit profile</a>
             </div>
-
-        </div>
-
-    </div>
-
+            <p id="profileMessage" role="status"></p>
+        </section>
+    </main>
 
     <script src="js/config.js"></script>
-    <script src="js/profile.js"></script>
+    <script src="js/profile.js?v=profile-1"></script>
 
 </body>
 

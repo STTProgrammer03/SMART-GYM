@@ -7,7 +7,7 @@ const env = { PERISKOPE_API_KEY: 'test-key', PERISKOPE_PHONE: '60111111111' };
 const form = (action, otp) => {
   const data = new FormData();
   data.set('action', action);
-  data.set('phone', '60123456789');
+  data.set('email', 'member@example.test');
   if (otp) data.set('otp', otp);
   return data;
 };
@@ -15,7 +15,7 @@ function fixture(send) {
   let code;
   let sessions = 0;
   const service = new MemberService({
-    registrationExists: async () => false,
+    registrationExistsByEmail: async () => false,
     createSession: async () => { sessions++; },
   }, 'unused', { sendOtp: async (phone, otp) => { code = otp; await send?.(phone, otp); } });
   return { service, code: () => code, sessions: () => sessions };
@@ -45,7 +45,7 @@ test('OTP is delivered, hashed in memory and accepted exactly once even concurre
   const f = fixture();
   await f.service.post(form('request-otp'), null, 'test');
   assert.match(f.code(), /^\d{6}$/);
-  assert.equal(f.service.otpStore.get('60123456789').otp, undefined);
+  assert.equal(f.service.otpStore.get('member@example.test').otp, undefined);
   const results = await Promise.allSettled([1, 2].map(() => f.service.post(form('verify-otp', f.code()), null, 'test')));
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(f.sessions(), 0);
@@ -63,7 +63,7 @@ test('five wrong codes invalidate the OTP across different IPs', async () => {
   const f = fixture();
   await f.service.post(form('request-otp'), null, 'test');
   for (let i = 0; i < 5; i++) {
-    await assert.rejects(f.service.post(form('verify-otp', '000000'), null, `ip-${i}`), e => e.status === 401);
+    await assert.rejects(f.service.post(form('verify-otp', f.code() === '000000' ? '000001' : '000000'), null, `ip-${i}`), e => e.status === 401);
   }
   await assert.rejects(f.service.post(form('verify-otp', f.code()), null, 'new-ip'), e => e.status === 401);
   assert.equal(f.sessions(), 0);
@@ -72,31 +72,31 @@ test('five wrong codes invalidate the OTP across different IPs', async () => {
 test('expired OTP cannot create a session', async () => {
   const f = fixture();
   await f.service.post(form('request-otp'), null, 'test');
-  f.service.otpStore.get('60123456789').expiresAt = 0;
+  f.service.otpStore.get('member@example.test').expiresAt = 0;
   await assert.rejects(f.service.post(form('verify-otp', f.code()), null, 'test'), e => e.status === 401);
 });
 
-test('local Malaysian OTP numbers use the international recipient and same verification record', async () => {
-  for (const input of ['0167619166', '60167619166', '+60 16-761 9166']) {
+test('email OTP uses the normalized recipient and same verification record', async () => {
+  for (const input of ['member@example.test', 'MEMBER@EXAMPLE.TEST', ' member@example.test ']) {
     let code;
     const service = new MemberService({
-      registrationExists: async number => {
-        assert.equal(number, '60167619166');
+      registrationExistsByEmail: async number => {
+        assert.equal(number, 'member@example.test');
         return false;
       },
       createSession: async () => {},
     }, 'unused', { sendOtp: async (number, otp) => {
-      assert.equal(number, '60167619166');
+      assert.equal(number, 'member@example.test');
       code = otp;
     } });
     const request = form('request-otp');
-    request.set('phone', input);
+    request.set('email', input);
     await service.post(request, null, 'test');
     const duplicate = form('request-otp');
-    duplicate.set('phone', '60167619166');
+    duplicate.set('email', 'member@example.test');
     await assert.rejects(service.post(duplicate, null, 'other-ip'), e => e.status === 429);
     const verify = form('verify-otp', code);
-    verify.set('phone', '0167619166');
+    verify.set('email', 'member@example.test');
     const result = await service.post(verify, null, 'test');
     assert.match(result.registrationToken, /^[a-f0-9]{64}$/);
   }

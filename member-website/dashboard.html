@@ -5,56 +5,45 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Member Dashboard</title>
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/portal-dark.css?v=dashboard-1">
 </head>
 
 <body>
 
-    <div class="dashboard-container">
-
-        <div class="dashboard-header">
-            <img src="assets/logo.png" alt="U FITNESS GYM Logo" class="gym-logo">
-
-            <h1>SMART GYM</h1>
-            <p>Member Portal</p>
-        </div>
-
+    <main class="dashboard-container member-dashboard">
+        <header class="dashboard-header">
+            <img src="assets/logo.png" alt="SMART GYM" class="gym-logo">
+            <div>
+                <p>Member Portal</p>
+                <h1 id="dashboardGymName">SMART GYM</h1>
+            </div>
+            <button class="logout-button" id="logoutButton" type="button">Sign out</button>
+        </header>
         <div class="dashboard-card">
-
-            <h2>Welcome Back 👋</h2>
-
+            <h2>Your membership</h2>
             <div class="profile-section">
                 <div class="profile-placeholder">
-    <img id="profilePhoto" src="" alt="Profile Photo">
-    <span id="profileIcon">👤</span>
-</div>
-
-                <div>
-                    <h3>Member</h3>
-                    <p>Phone Number</p>
+                    <img id="profilePhoto" alt="Profile photo">
+                    <span id="profileIcon" aria-hidden="true">SG</span>
                 </div>
-                <a href="profile.html" class="profile-link dashboard-edit-profile-button">Edit Profile</a>
+                <div class="dashboard-member-details">
+                    <h3>Member</h3>
+                    <p></p>
+                    <p id="dashboardMemberId" hidden></p>
+                </div>
+                <a href="profile.html" class="profile-link dashboard-edit-profile-button">View profile</a>
             </div>
-
-            <div class="dashboard-section">
-    <h3>Membership</h3>
-
-    <div id="membershipNotification" class="membership-notification" hidden></div>
-
-    <p>No active membership information yet.</p>
-
-    <button onclick="window.location.href='membership.html'">
-        Choose Membership Plan
-    </button>
-</div>
-
-
-            <button class="logout-button" id="logoutButton">
-                Logout
-            </button>
-
+            <section class="dashboard-section dashboard-membership">
+                <h3 id="dashboardMembershipTitle">Membership</h3>
+                <div id="membershipNotification" class="membership-notification" hidden></div>
+                <p id="dashboardMembershipDetail" role="status">Loading membership...</p>
+                <div class="dashboard-membership-actions">
+                    <a href="membership.html" id="dashboardMembershipAction" hidden>View membership plans</a>
+                    <a href="pay-history.html">Payment history</a>
+                </div>
+            </section>
         </div>
-
-    </div>
+    </main>
 
     <dialog id="photoDialog" aria-labelledby="photoTitle" aria-describedby="photoGuidance">
         <div class="photo-dialog-heading">
@@ -88,7 +77,7 @@
         <p id="photoMessage" role="status" aria-live="polite"></p>
     </dialog>
     <script src="js/config.js"></script>
-    <script src="js/dashboard.js"></script>
+    <script src="js/dashboard.js?v=membership-schedule-1"></script>
 
 </body>
 </html>

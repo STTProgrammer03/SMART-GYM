@@ -9,6 +9,7 @@
     <link rel="icon" type="image/png" href="assets/smart-gym-favicon.png">
 
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/portal-dark.css?v=3">
 </head>
 <body>
     <div class="login-container">
@@ -23,16 +24,15 @@
             <p class="subtitle">Verify your email address and choose a membership plan.</p>
             <form id="registerForm">
                 <div class="gym-selection">
-                    <label for="gymSearch">Choose Your Gym</label>
-                    <div class="gym-autocomplete">
-                        <input type="search" id="gymSearch" placeholder="Search your gym name or code..." autocomplete="off" aria-autocomplete="list" aria-controls="gymSuggestions">
-                        <div id="gymSuggestions" class="gym-suggestions" role="listbox" hidden></div>
-                    </div>
+                    <label for="gymSelect">Choose Your Gym</label>
+                    <select id="gymSelect" disabled>
+                        <option value="">Loading gyms...</option>
+                    </select>
                     <button type="button" id="confirmGymButton" disabled>Confirm Gym</button>
                 </div>
                 <label for="fullName">Full Name</label>
                 <input type="text" id="fullName" autocomplete="name" maxlength="256" placeholder="Enter your full name" required>
-                <label for="phone">WhatsApp Number</label>
+                <label for="phone">Phone Number</label>
                 <input type="tel" id="phone" autocomplete="tel" maxlength="64" placeholder="e.g. 01XXXXXXXX or 601XXXXXXXXX" required>
                 <label for="email">Email Address</label>
                 <input type="email" id="email" autocomplete="email" maxlength="320" placeholder="Enter your email address" required>
@@ -51,6 +51,13 @@
                 <select id="planId" required disabled><option value="">Loading plans...</option></select>
                 <p id="paymentInstructions" class="registration-payment"></p>
                 <div id="registrationTotal" class="registration-payment"></div>
+                <div id="registrationPaymentMethodField" hidden>
+                    <label for="registrationPaymentMethod">Payment method</label>
+                    <select id="registrationPaymentMethod">
+                        <option value="HITPAY">Pay online</option>
+                        <option value="NEXGO_N86">Pay at counter (NEXGO)</option>
+                    </select>
+                </div>
 
 <button type="button" id="payNowButton" disabled>
     Pay Now
@@ -65,6 +72,6 @@
         </div>
     </div>
     <script src="js/config.js"></script>
-    <script src="js/register.js?v=payment-flow-5"></script>
+    <script src="js/register.js?v=direct-payment-1"></script>
 </body>
 </html>

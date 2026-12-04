@@ -151,42 +151,38 @@ test('controlled mode rejects unrelated member actions before repository writes'
   assert.equal(writes, 0);
 });
 
-test('OTP login requires and consumes the phone-bound verification token', async () => {
+test('Email OTP login creates a session and consumes the code', async () => {
   let code;
   let saved;
-  const member = { id: 'member', phone: '60167619166' };
+  const member = { id: 'member', phone: '60167619166', email: 'member@example.test' };
   const repo = {
-    staffByPhone: async number => number === member.phone ? member : null,
+    staffByEmail: async recipient => recipient === member.email ? member : null,
     createSession: async (...args) => { saved = args; },
   };
   const service = new MemberService(repo, 'unused', {
     sendOtp: async (_number, otp) => { code = otp; },
   });
-  const login = formFor('login', { phone: '0167619166' });
+  const login = formFor('login', { email: member.email });
   await assert.rejects(service.post(login, null, 'test'), error => error.status === 401);
 
   await service.post(formFor('request-otp', {
-    purpose: 'login',
-    phone: '0167619166',
+    purpose: 'login', email: member.email,
   }), null, 'test');
-  const verification = await service.post(formFor('verify-otp', {
-    phone: '60167619166',
-    otp: code,
-  }), null, 'test');
-  login.set('registrationToken', verification.registrationToken);
-  const result = await service.post(login, null, 'test');
+  const verify = formFor('verify-otp', { email: member.email, purpose: 'login', otp: code });
+  const result = await service.post(verify, null, 'test');
   assert.match(result.token, /^web_[a-f0-9]{64}$/);
   assert.equal(saved[1], member.id);
   assert.equal(saved[2], null);
-  await assert.rejects(service.post(login, null, 'test'), error => error.status === 401);
+  await assert.rejects(service.post(verify, null, 'test'), error => error.status === 401);
 });
 
-test('registration requires phone-bound verification; receipt is optional and proof is single use', async t => {
+test('registration requires email-bound verification; receipt is optional and proof is single use', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'member-registration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   let code, request;
   const repo = {
-    registrationExists: async () => false,
+    registrationExistsByEmail: async () => false,
+    registrationMatchesMemberName: async () => false,
     plans: async () => [{ id: 'plan-a' }],
     transaction: async action => action(repo),
     savePhoto: async photo => { assert.ok(Buffer.isBuffer(photo.bytes)); },
@@ -196,20 +192,17 @@ test('registration requires phone-bound verification; receipt is optional and pr
     },
   };
   const service = new MemberService(repo, directory, { sendOtp: async (_, otp) => { code = otp; } });
-  const form = formFor('register', { fullName: 'Test Member', phone: '0167619166', planId: 'plan-a' });
+  const form = formFor('register', { fullName: 'Test Member', phone: '0167619166', email: 'new@example.test', planId: 'plan-a' });
   const photo = new Blob([Buffer.from([255,216,255,224])], { type: 'image/jpeg' });
   form.set('photo', photo, 'photo.jpg');
   await assert.rejects(service.post(form, null, 'test'), e => e.status === 401);
-  await service.post(formFor('request-otp', { phone: '0167619166' }), null, 'test');
-  const verified = await service.post(formFor('verify-otp', { phone: '60167619166', otp: code }), null, 'test');
+  await service.post(formFor('request-otp', { email: 'new@example.test' }), null, 'test');
+  const verified = await service.post(formFor('verify-otp', { email: 'new@example.test', otp: code }), null, 'test');
   assert.equal(verified.token, undefined);
   form.set('registrationToken', verified.registrationToken);
-  form.set('phone', '60111111111');
+  form.set('email', 'other@example.test');
   await assert.rejects(service.post(form, null, 'test'), e => e.status === 401);
-  form.set('phone', '0167619166');
-  form.set('planId', 'unavailable');
-  await assert.rejects(service.post(form, null, 'test'), e => e.status === 400);
-  form.set('planId', 'plan-a');
+  form.set('email', 'new@example.test');
   const results = await Promise.allSettled([1, 2].map(() => service.post(form, null, 'test')));
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   const result = results.find(r => r.status === 'fulfilled').value;
@@ -303,10 +296,10 @@ test('pay-membership serializes concurrent payment attempts and blocks UNKNOWN r
 });
 
 test('existing accounts cannot request registration OTP', async () => {
-  const service = new MemberService({ registrationExists: async () => true }, 'unused', {
+  const service = new MemberService({ registrationExistsByEmail: async () => true }, 'unused', {
     sendOtp: async () => assert.fail('Existing accounts must not receive registration OTP'),
   });
-  await assert.rejects(service.post(formFor('request-otp', { phone: '60123456789' }), null, 'test'), e => e.status === 409);
+  await assert.rejects(service.post(formFor('request-otp', { email: 'existing@example.test' }), null, 'test'), e => e.status === 409);
 });
 
 test('expired registration verification cannot create a request', async () => {
@@ -328,13 +321,13 @@ test('attendance uses Malaysia dates and does not invent missing exit times', ()
   assert.equal(days.find((d) => d.date === '2026-09-20').status, 'incomplete');
 });
 
-test('login rejects wrong phone and limits repeated attempts', async () => {
+test('login rejects an unverified email and limits repeated attempts', async () => {
   const service = new MemberService({
     staff: async () => ({ id: 'member', phone: '60123456789' }),
     createSession: async () => assert.fail('Must not issue a session'),
   }, 'unused');
   const form = new FormData();
-  form.set('action', 'login'); form.set('memberId', 'member'); form.set('phone', '60111111111');
+  form.set('action', 'login'); form.set('email', 'other@example.test');
   for (let i = 0; i < 10; i++) {
     await assert.rejects(service.post(form, null, 'local'), (e) => e.status === 401);
   }

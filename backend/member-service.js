@@ -1,11 +1,35 @@
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { hitPayAmountCents } from './hitpay.js';
 
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const hash = (value) => createHash('sha256').update(value).digest('hex');
+const deriveKey = promisify(scrypt);
+const pinKey = (secret, pin, salt) => deriveKey(createHmac('sha256', secret).update(pin).digest(), salt, 32);
+function readPin(form) {
+  const pin = text(form, 'pin', 8);
+  if (!/^\d{6,8}$/.test(pin)) throw new ApiError(400, 'Enter a 6 to 8 digit PIN.');
+  return pin;
+}
+function isSandboxPayment(payment) {
+  try {
+    const response = typeof payment.terminalResponse === 'string' ? JSON.parse(payment.terminalResponse) : payment.terminalResponse;
+    return response?.environment === 'sandbox';
+  } catch {
+    return false;
+  }
+}
+function buildHitPayReturnUrl(configuredUrl, requestId, kind) {
+  const url = new URL('payment.html', configuredUrl);
+  url.searchParams.set('requestId', requestId);
+  url.searchParams.set('paymentReturn', 'hitpay');
+  url.searchParams.set('type', kind === 'RENEW' ? 'renewal' : 'registration');
+  return url.href;
+}
 const phoneDigits = (value) => String(value ?? '').replace(/[\s()+.-]/g, '');
 function text(form, field, max, required = true) {
   const raw = form.get(field);
@@ -29,7 +53,7 @@ function otpPhone(form) {
   const value = phone(form);
   // This gym accepts Malaysian mobile numbers in local or international form.
   if (/^01\d{8,9}$/.test(value)) return `6${value}`;
-  if (value.startsWith('0')) throw new ApiError(400, 'Enter your WhatsApp number with country code, for example 60167619166.');
+  if (value.startsWith('0')) throw new ApiError(400, 'Enter your phone number with country code, for example 60167619166.');
   return value;
 }
 
@@ -56,7 +80,7 @@ export class MemberService {
     repository,
     uploadDirectory,
     { sendOtp, sendSaleToTerminal, hitPayClient, sendPaymentSuccessful, controlledHitPayTest = { enabled: false }, otpEnabled = true,
-      globalMemberByEmail, createSessionInWorkspace } = {}
+      globalMemberByEmail, createSessionInWorkspace, sandboxPayments = false, fixedWorkspace, pinSecret, renewalLookup = false, counterPayments = false, phoneOnly = false } = {}
   ) {
     this.repo = repository;
     this.uploadDirectory = uploadDirectory;
@@ -66,10 +90,16 @@ export class MemberService {
     this.sendOtp = sendOtp;
     this.sendSaleToTerminal = sendSaleToTerminal;
     this.hitPayClient = hitPayClient;
+    this.sandboxPayments = sandboxPayments;
+    this.counterPayments = counterPayments;
+    this.phoneOnly = phoneOnly;
     this.sendPaymentSuccessful = sendPaymentSuccessful;
     this.controlledHitPayTest = controlledHitPayTest;
     this.otpEnabled = otpEnabled;
     this.globalMemberByEmail = globalMemberByEmail;
+    this.fixedWorkspace = fixedWorkspace;
+    this.pinSecret = pinSecret;
+    this.renewalLookup = renewalLookup;
     this.createSessionInWorkspace = createSessionInWorkspace;
   }
 
@@ -81,14 +111,18 @@ export class MemberService {
     this.attempts.set(key, value);
   }
 
-  async identity(token) {
-    if (!/^web_[a-f0-9]{64}$/.test(token ?? '')) throw new ApiError(401, 'Please sign in again.');
+  async identity(token, allowRenewalOnly = false) {
+    const renewalOnly = /^renew_[a-f0-9]{64}$/.test(token ?? '');
+    if (renewalOnly && (!this.renewalLookup || !allowRenewalOnly)) {
+      throw new ApiError(403, 'Verify your email to access your account.');
+    }
+    if (!renewalOnly && !/^web_[a-f0-9]{64}$/.test(token ?? '')) throw new ApiError(401, 'Please sign in again.');
     const tokenHash = hash(token);
     const session = await this.repo.session(tokenHash);
     if (!session) throw new ApiError(401, 'Please sign in again.');
-    let staffId = session.staffId;
+    let staffId = renewalOnly ? session.staffId ?? session.renewalStaffId : session.staffId;
     let application;
-    if (session.requestId) {
+    if (session.requestId && !renewalOnly) {
       application = await this.repo.application(session.requestId);
       if (!application) throw new ApiError(401, 'Please sign in again.');
       if (application.status === 'APPROVED') staffId = application.staffId;
@@ -96,7 +130,7 @@ export class MemberService {
     const staff = staffId ? await this.repo.staff(staffId) : null;
     if (staffId && !staff) throw new ApiError(401, 'Please sign in again.');
     if (!staff && !application) throw new ApiError(401, 'Please sign in again.');
-    return { staff, application, requestId: session.requestId, staffId: staff?.id ?? null };
+    return { staff, application, requestId: session.requestId, staffId: staff?.id ?? null, renewalOnly };
   }
 
   assertControlledTestMember(identity) {
@@ -115,26 +149,45 @@ export class MemberService {
     }
   }
 
-  async get(view, token) {
+  async get(view, token, checkoutId) {
 
     if (this.controlledHitPayTest.enabled && !['plans', 'me', 'payments'].includes(view)) {
       throw new ApiError(403, 'This controlled test permits only the renewal payment flow.');
     }
 
     if (view === 'workspaces') {
-        return { workspaces: await this.repo.workspaces() };
+        return { workspaces: await this.repo.workspaces(this.fixedWorkspace) };
     }
     if (view === 'workspace-for-phone') {
       const raw = phoneDigits(new URLSearchParams(token ?? '').get('phone'));
       const normalized = /^01\d{8,9}$/.test(raw) ? `6${raw}` : raw;
       if (!/^\d{7,15}$/.test(normalized)) throw new ApiError(400, 'Enter a valid phone number.');
-      return { workspaces: await this.repo.workspacesByPhone(normalized) };
+      return { workspaces: await this.repo.workspacesByPhone(normalized, this.fixedWorkspace) };
     }
 
     if (view === 'plans') return { plans: await this.repo.plans() };
+    if (view === 'renewal-receipt') {
+      const identity = await this.identity(token, true);
+      if (!identity.renewalOnly || !checkoutId || identity.requestId !== checkoutId) {
+        throw new ApiError(403, 'Open the receipt from your current renewal checkout.');
+      }
+      const rows = await this.repo.paymentTransactionsForMember(identity.staffId, null, checkoutId);
+      return { payments: rows.slice(0, 1).map(({ customerName, receiptSnapshot, ...details }) => {
+        const snapshot = receiptSnapshot ? JSON.parse(receiptSnapshot) : null;
+        return {
+          ...details,
+          receiptSnapshot: snapshot ? JSON.stringify({ settings: snapshot.settings, items: snapshot.items }) : null,
+        };
+      }) };
+    }
+    if (view === 'renewal-period' && this.renewalLookup) {
+      const { staffId } = await this.identity(token, true);
+      if (!staffId) throw new ApiError(403, 'Membership details are unavailable.');
+      return { validEnd: (await this.repo.membership(staffId))?.validEnd ?? null };
+    }
    if (view === 'registration-options') return {
   plans: await this.repo.plans(),
-  registrationFeeCents: 6000,
+  registrationFeeCents: await this.repo.registrationFeeCents?.() ?? 6000,
   paymentInstructions: (await this.repo.settings()).paymentInstructions ?? '',
 };
     const identity = await this.identity(token);
@@ -147,14 +200,20 @@ export class MemberService {
 
     if (view === 'me') {
       const person = staff ?? application;
+      const membership = staff ? await this.repo.membership(staffId) : null;
+      const membershipPeriods = membership
+        ? await this.repo.membershipPeriods?.(staffId, membership.validEnd) ?? [] : [];
+      const payment = this.sandboxPayments && application && !staff
+        ? await this.repo.paymentTransactionByRequest(application.id) : null;
       return { name: person.name, phone: person.phone, email: person.email,
-        memberId: staff?.memberId ?? application.id, approved: Boolean(staff),
+        memberId: staff?.memberId ?? null, approved: Boolean(staff),
         registrationStatus: staff ? 'APPROVED' : application.status,
+        sandboxRegistrationPaid: payment?.paymentStatus === 'PAID' && isSandboxPayment(payment),
        birthDate: staff?.birthDate ?? null,
         photoKey: person.photoKey ?? null,
         memberPhotoKey: staff?.memberPhotoKey ?? null,
         pushEnabled: Boolean(staff?.pushEnabled ?? true),
-        deviceSync: 'UNKNOWN', membership: staff ? await this.repo.membership(staffId) : null,
+        deviceSync: 'UNKNOWN', membership, membershipPeriods,
         requests: await this.repo.requests(staffId, requestId) };
     }
     if (view === 'settings') return this.repo.settings();
@@ -221,23 +280,77 @@ export class MemberService {
   async post(form, token, address) {
     const action = text(form, 'action', 40);
 
+    if (action === 'renewal-lookup') {
+      if (!this.renewalLookup || this.controlledHitPayTest.enabled) throw new ApiError(403, 'Renewal lookup is unavailable.');
+      const phoneOnly = this.phoneOnly && Boolean(this.fixedWorkspace) && this.fixedWorkspace === this.repo.workspace;
+      const memberId = phoneOnly ? null : text(form, 'memberId', 128);
+      let phone = phoneDigits(text(form, 'phone', 32));
+      if (/^01\d{8,9}$/.test(phone)) phone = '6' + phone;
+      if (!/^\d{7,15}$/.test(phone)) throw new ApiError(400, 'Enter a valid phone number.');
+      this.limit(`renewal-lookup-ip:${address}`, 120, 15 * 60000);
+      const key = hash(JSON.stringify(['renewal-lookup', this.repo.workspace, memberId?.toLowerCase() ?? phone]));
+      if (await this.repo.recordPinAttempt(key) > 10) throw new ApiError(429, 'Too many attempts. Try again in 15 minutes.');
+      const member = await this.repo.renewalMember(memberId, phone);
+      if (!member) throw new ApiError(401, phoneOnly ? 'Unable to sign in with this phone number. Please contact the gym.' : 'Member ID and phone number do not match.');
+      if (/^web_[a-f0-9]{64}$/.test(token ?? '')) {
+        const verifiedSession = await this.repo.session(hash(token));
+        if (verifiedSession?.staffId === member.id) return { token, workspaceId: this.repo.workspace };
+      }
+      // Only the single-gym portal uses these details for account sign-in.
+      const prefix = this.fixedWorkspace && this.fixedWorkspace === this.repo.workspace ? 'web' : 'renew';
+      const session = `${prefix}_${randomBytes(32).toString('hex')}`;
+      await this.repo.createSession(hash(session), member.id, null, 1);
+      return { token: session, workspaceId: this.repo.workspace };
+    }
+
+    if (action === 'pin-login') {
+      if (!this.pinSecret || this.controlledHitPayTest.enabled) throw new ApiError(403, 'PIN sign-in is unavailable.');
+      const kind = text(form, 'identifierType', 16);
+      if (kind !== 'phone') throw new ApiError(400, 'Sign in with your phone number.');
+      let identifier = phoneDigits(text(form, 'identifier', 32));
+      if (/^01\d{8,9}$/.test(identifier)) identifier = '6' + identifier;
+      if (!/^\d{7,15}$/.test(identifier)) throw new ApiError(400, 'Enter a valid phone number.');
+      const pin = readPin(form);
+      this.limit(`pin-ip:${address}`, 120, 15 * 60000);
+      const member = await this.repo.pinMemberByPhone(identifier);
+      const attemptKey = hash(JSON.stringify(['pin', this.repo.workspace, member?.id ?? [kind, identifier.toLowerCase()]]));
+      if (await this.repo.recordPinAttempt(attemptKey) > 8) {
+        throw new ApiError(429, 'Too many PIN attempts. Try again in 15 minutes.');
+      }
+      const [salt, stored] = member?.pinHash?.split(':') ?? [];
+      const actual = await pinKey(this.pinSecret, pin, salt || 'member-portal-dummy-salt');
+      if (!stored || !/^[a-f0-9]{64}$/.test(stored) || !timingSafeEqual(actual, Buffer.from(stored, 'hex'))) {
+        throw new ApiError(401, 'Sign-in details do not match. If you are new to PIN sign-in, choose Set or reset PIN.');
+      }
+      const session = `web_${randomBytes(32).toString('hex')}`;
+      await this.repo.transaction(async repo => {
+        if (!(await repo.pinIsCurrent(member.id, member.pinHash))) throw new ApiError(401, 'Your PIN changed. Sign in again.');
+        await repo.createSession(hash(session), member.id, null);
+      });
+      return { token: session, workspaceId: this.repo.workspace };
+    }
+
     if (this.controlledHitPayTest.enabled && ![
-      'request-otp', 'verify-otp', 'login', 'renew', 'pay-membership', 'check-payment-status'
+      'request-otp', 'verify-otp', 'login', 'renew', 'pay-membership', 'check-payment-status', 'payment-summary'
     ].includes(action)) {
       throw new ApiError(403, 'This controlled test permits only the renewal payment flow.');
     }
 
-    if (action === 'check-payment-status') {
+    if (action === 'check-payment-status' || action === 'payment-summary') {
       if (!token) {
         throw new ApiError(401, 'Please sign in again.');
       }
 
       const requestId = text(form, 'requestId', 128);
-      const identity = await this.identity(token);
+      const identity = await this.identity(token, true);
       if (this.controlledHitPayTest.enabled) this.assertControlledTestMember(identity);
+      if (identity.renewalOnly && identity.requestId !== requestId) {
+        throw new ApiError(403, 'Open the payment from your current renewal checkout.');
+      }
 
       const paymentRequest =
-        await this.repo.paymentRequest(requestId);
+        await this.repo.paymentRequest(requestId)
+        ?? await this.repo.paymentRequestForHitPay?.(requestId);
 
       if (!paymentRequest) {
         throw new ApiError(404, 'Payment request not found.');
@@ -258,6 +371,20 @@ export class MemberService {
       const savedPayment =
         await this.repo.paymentTransactionByRequest(requestId);
 
+      if (action === 'payment-summary') {
+        return {
+          kind: paymentRequest.kind,
+          requestStatus: paymentRequest.status,
+          planName: paymentRequest.planName,
+          priceCents: paymentRequest.priceCents,
+          amountCents: savedPayment?.amountCents ?? paymentRequest.amountCents,
+          registrationFeeCents: paymentRequest.amountCents - paymentRequest.priceCents,
+          paymentStatus: savedPayment?.paymentStatus ?? null,
+          paymentMethod: savedPayment?.paymentMethod ?? null,
+          counterReference: savedPayment?.paymentMethod === 'NEXGO_N86' ? savedPayment.invoiceNo : null,
+          counterAvailable: Boolean(this.counterPayments),
+        };
+      }
       if (!savedPayment ||
           savedPayment.paymentMethod !== 'HITPAY') {
         throw new ApiError(404, 'HitPay transaction not found.');
@@ -301,12 +428,8 @@ export class MemberService {
       const providerStatus =
         String(providerResult?.status ?? '').toLowerCase();
 
-      const providerAmount = Number(providerResult?.amount);
-      const expectedAmount = savedPayment.amountCents / 100;
-
-      const amountMatches =
-        Number.isFinite(providerAmount) &&
-        Math.round(providerAmount * 100) === savedPayment.amountCents;
+      const providerCents = hitPayAmountCents(providerResult?.amount);
+      const amountMatches = providerCents === savedPayment.amountCents;
 
       const currencyMatches =
         String(providerResult?.currency ?? '').toUpperCase() === 'MYR';
@@ -353,7 +476,7 @@ export class MemberService {
               ...savedDetails,
               provider: 'HITPAY',
               verifiedStatus: providerStatus,
-              verifiedAmount: providerResult.amount,
+              verifiedAmount: providerCents / 100,
               verifiedCurrency: providerResult.currency,
               verifiedReference: providerResult.reference_number,
               verifiedAt: new Date().toISOString()
@@ -392,7 +515,7 @@ export class MemberService {
             ...savedDetails,
             provider: 'HITPAY',
             verifiedStatus: providerStatus,
-            verifiedAmount: providerResult.amount,
+            verifiedAmount: providerCents / 100,
             verifiedCurrency: providerResult.currency,
             verifiedAt: new Date().toISOString()
           }
@@ -417,18 +540,26 @@ export class MemberService {
     }
 
     if (action === 'confirm-renewal') {
+      if (this.sandboxPayments) throw new ApiError(403, 'Sandbox payments do not activate live renewals.');
       if (this.controlledHitPayTest.enabled) {
         throw new ApiError(403, 'Renewal confirmation is disabled during the controlled payment test.');
       }
       if (!token) throw new ApiError(401, 'Please sign in again.');
       const requestId = text(form, 'requestId', 128);
       const identity = await this.identity(token);
-      const paymentRequest = await this.repo.paymentRequest(requestId);
+      const paymentRequest = await this.repo.paymentRequest(requestId)
+        ?? await this.repo.paymentRequestForHitPay?.(requestId);
       if (!paymentRequest || paymentRequest.kind !== 'RENEW') throw new ApiError(404, 'Renewal request not found.');
       if (!identity.staffId || paymentRequest.staffId !== identity.staffId) throw new ApiError(403, 'You cannot confirm this renewal.');
       const payment = await this.repo.paymentTransactionByRequest(requestId);
       if (!payment || payment.paymentStatus !== 'PAID') throw new ApiError(400, 'Payment has not been verified yet.');
-      const receipt = await this.saveImage(form.get('receipt'));
+      if (payment.paymentMethod === 'HITPAY') return { success: true, requestId, paymentStatus: 'PAID', message: 'Awaiting gym approval.' };
+      if (isSandboxPayment(payment)) throw new ApiError(403, 'Sandbox payments do not activate live renewals.');
+      if (paymentRequest.status === 'APPROVED') {
+        return { success: true, requestId, paymentStatus: 'PAID', message: 'Renewal already applied.' };
+      }
+      const receipt = payment.paymentMethod === 'HITPAY' && !form.get('receipt')
+        ? null : await this.saveImage(form.get('receipt'));
       try {
         const activated = await this.repo.activatePaidRenewal(requestId, receipt);
         if (!activated) {
@@ -446,7 +577,7 @@ if (action === 'request-otp') {
   if (!this.otpEnabled) throw new ApiError(403, 'Email OTP is temporarily disabled.');
   this.limit(`otp-ip:${address}`, 10, 15 * 60000);
 
-  const recipient = email(form);
+  const recipient = email(form)?.toLowerCase();
   if (!recipient) throw new ApiError(400, 'Enter your email address.');
   if (this.controlledHitPayTest.enabled) {
     const controlledStaff = await this.repo.staffByEmail(recipient);
@@ -457,9 +588,16 @@ if (action === 'request-otp') {
   this.limit(`otp-email:${hash(recipient)}`, 1, 60000);
   this.limit(`otp-email-hour:${hash(recipient)}`, 5, 3600000);
   const purpose = text(form, 'purpose', 20, false);
+  if (this.pinSecret && purpose === 'login') throw new ApiError(403, 'Use your phone number and PIN.');
+  if (purpose === 'pin-setup' && (!this.pinSecret || this.controlledHitPayTest.enabled)) {
+    throw new ApiError(403, 'PIN setup is unavailable.');
+  }
   let staff = null;
 
-if (purpose === 'login') {
+if (purpose === 'pin-setup') {
+  staff = await this.repo.staffByEmail(recipient);
+  if (!staff) return { ok: true };
+} else if (purpose === 'login') {
 
   const matches = this.globalMemberByEmail
     ? await this.globalMemberByEmail(recipient, this.repo.workspace)
@@ -477,7 +615,7 @@ if (purpose === 'login') {
 
 } else {
 
-  if (this.globalMemberByEmail
+  if (this.globalMemberByEmail && !this.fixedWorkspace
     ? await this.repo.registrationEmailExistsGlobal(recipient)
     : await this.repo.registrationExistsByEmail(recipient)) {
     throw new ApiError(
@@ -500,13 +638,15 @@ if (purpose === 'login') {
     ready: false,
     memberId: staff?.id ?? null,
     workspaceId: staff?.workspaceId ?? this.repo.workspace,
+    purpose: purpose || 'registration',
   };
-  this.otpStore.set(recipient.toLowerCase(), record);
+  const otpKey = purpose === 'pin-setup' ? `pin:${recipient}` : recipient;
+  this.otpStore.set(otpKey, record);
   try {
     await this.sendOtp(recipient, otp);
     record.ready = true;
   } catch (_) {
-    if (this.otpStore.get(recipient.toLowerCase()) === record) this.otpStore.delete(recipient.toLowerCase());
+    if (this.otpStore.get(otpKey) === record) this.otpStore.delete(otpKey);
     throw new ApiError(502, 'Unable to send your email code. Please wait a minute and try again.');
   }
 
@@ -520,7 +660,7 @@ if (action === 'verify-otp') {
   if (!this.otpEnabled) throw new ApiError(403, 'Email OTP is temporarily disabled.');
   this.limit(`otp-verify-ip:${address}`, 10, 15 * 60000);
 
-  const recipient = email(form);
+  const recipient = email(form)?.toLowerCase();
   if (!recipient) throw new ApiError(400, 'Enter your email address.');
   if (this.controlledHitPayTest.enabled) {
     const controlledStaff = await this.repo.staffByEmail(recipient);
@@ -530,30 +670,44 @@ if (action === 'verify-otp') {
   }
   const otp = text(form, 'otp', 6);
   const purpose = text(form, 'purpose', 20, false) || 'registration';
-  if (!['registration', 'login'].includes(purpose)) throw new ApiError(400, 'Invalid OTP purpose.');
+  if (!['registration', 'login', 'pin-setup'].includes(purpose)) throw new ApiError(400, 'Invalid OTP purpose.');
+  if (this.pinSecret && purpose === 'login') throw new ApiError(403, 'Use your phone number and PIN.');
+  if (purpose === 'pin-setup' && (!this.pinSecret || this.controlledHitPayTest.enabled)) {
+    throw new ApiError(403, 'PIN setup is unavailable.');
+  }
+  const pin = purpose === 'pin-setup' ? readPin(form) : null;
 
-  const record = this.otpStore.get(recipient.toLowerCase());
+  const otpKey = purpose === 'pin-setup' ? `pin:${recipient}` : recipient;
+  const record = this.otpStore.get(otpKey);
 
-  if (!record || !record.ready) {
+  if (!record || !record.ready || record.purpose !== purpose) {
     throw new ApiError(401, 'OTP not found. Please request a new OTP.');
   }
 
   if (Date.now() > record.expiresAt) {
-    this.otpStore.delete(recipient.toLowerCase());
+    this.otpStore.delete(otpKey);
     throw new ApiError(401, 'OTP has expired. Please request a new OTP.');
   }
 
   if (++record.attempts > 5) {
-    this.otpStore.delete(recipient.toLowerCase());
+    this.otpStore.delete(otpKey);
     throw new ApiError(429, 'Too many incorrect codes. Please request a new OTP.');
   }
   if (!timingSafeEqual(Buffer.from(record.otpHash), Buffer.from(hash(otp)))) {
-    if (record.attempts === 5) this.otpStore.delete(recipient.toLowerCase());
+    if (record.attempts === 5) this.otpStore.delete(otpKey);
     throw new ApiError(401, 'Incorrect OTP.');
   }
 
   // Consume before asynchronous work so concurrent requests cannot reuse a code.
-  this.otpStore.delete(recipient.toLowerCase());
+  this.otpStore.delete(otpKey);
+  if (purpose === 'pin-setup') {
+    const staff = await this.repo.staffByEmail(recipient);
+    if (!staff || staff.id !== record.memberId) throw new ApiError(401, 'Membership details changed. Request a new code.');
+    const salt = randomBytes(16).toString('hex');
+    const digest = await pinKey(this.pinSecret, pin, salt);
+    await this.repo.transaction(repo => repo.resetMemberPin(staff.id, `${salt}:${digest.toString('hex')}`));
+    return { ok: true };
+  }
   if (purpose === 'login') {
     const matches = this.globalMemberByEmail
       ? await this.globalMemberByEmail(recipient, record.workspaceId)
@@ -586,6 +740,7 @@ if (action === 'verify-otp') {
 }
 
     if (action === 'login') {
+      if (this.pinSecret) throw new ApiError(403, 'Use your phone number and PIN.');
       this.limit(`login-ip:${address}`, 30, 15 * 60000);
       const recipient = email(form);
       if (!recipient) throw new ApiError(400, 'Enter your email address.');
@@ -611,7 +766,7 @@ if (action === 'verify-otp') {
       return { token: sessionToken };
     }
     if (action === 'logout') {
-      if (/^web_[a-f0-9]{64}$/.test(token ?? '')) {
+      if (/^(?:web|renew)_[a-f0-9]{64}$/.test(token ?? '')) {
         const tokenHash = hash(token);
         await this.repo.logout(tokenHash);
       }
@@ -619,31 +774,13 @@ if (action === 'verify-otp') {
     }
     if (action === 'register' || action === 'renew') {
       this.limit(`application:${address}`, 10, 3600000);
-      const identity = action === 'renew' ? await this.identity(token) : null;
+      const identity = action === 'renew' ? await this.identity(token, true) : null;
       if (action === 'renew' && this.controlledHitPayTest.enabled) this.assertControlledTestMember(identity);
       if (identity && !identity.staff) throw new ApiError(403, 'Registration must be approved before renewal.');
       const planId = text(form, 'planId', 128);
       console.log('[Renewal debug] Workspace:', this.repo.workspace);
       console.log('[Renewal debug] Submitted planId:', planId);
       if (!(await this.repo.plans()).some((p) => p.id === planId)) throw new ApiError(400, 'Please select an available plan.');
-      if (action === 'renew') {
-        const existingRenewal = await this.repo.pendingRenewal(identity.staffId);
-        if (existingRenewal) {
-          if (existingRenewal.planId !== planId) {
-            throw new ApiError(
-              409,
-              `A pending renewal already exists for ${existingRenewal.planName}. Resolve or cancel it before choosing another plan.`
-            );
-          }
-          return {
-            id: existingRenewal.id,
-            status: existingRenewal.status,
-            reused: true,
-            planId: existingRenewal.planId,
-            amountCents: existingRenewal.priceCents
-          };
-        }
-      }
       const data = { id: randomUUID(), kind: action === 'register' ? 'REGISTER' : 'RENEW',
         staffId: identity?.staffId ?? null, planId,
         name: identity?.staff.name ?? text(form, 'fullName', 256),
@@ -674,24 +811,52 @@ if (action === 'verify-otp') {
             : null;
         if (data.receiptKey) images.push(data.receiptKey);
         const sessionToken = action === 'register' ? `web_${randomBytes(32).toString('hex')}` : null;
-          await this.repo.transaction(async (repo) => {
-          if (photo) await repo.savePhoto(photo);
-            if (action === 'register' && this.globalMemberByEmail
-              && await repo.registrationEmailExistsGlobal(data.email)) {
-              const error = new Error('Registration email already exists');
-              error.number = 50006;
-              throw error;
+        const result = await this.repo.transaction(async (repo) => {
+          const bindCheckout = async (requestId) => {
+            if (identity?.renewalOnly) {
+              const rows = await repo.bindRenewalCheckout(hash(token), identity.staffId, requestId);
+              if (!rows.length) throw new ApiError(401, 'Please sign in again.');
             }
+          };
+          if (action === 'renew') {
+            await repo.lockRenewalMember(identity.staffId);
+            const existing = await repo.pendingRenewal(identity.staffId);
+            if (existing) {
+              const payment = await repo.paymentTransactionByRequest(existing.id);
+              if (payment?.paymentStatus !== 'PAID') {
+                if (existing.planId !== planId) {
+                  throw new ApiError(409, `A checkout for ${existing.planName} is awaiting payment. Complete it before choosing another plan.`);
+                }
+                await bindCheckout(existing.id);
+                return { id: existing.id, status: existing.status, reused: true,
+                  planId: existing.planId, amountCents: existing.priceCents };
+              }
+            }
+          }
+          if (photo) await repo.savePhoto(photo);
+          if (action === 'register' && data.email && (this.globalMemberByEmail && !this.fixedWorkspace
+            ? await repo.registrationEmailExistsGlobal(data.email)
+            : await repo.registrationExistsByEmail(data.email))) {
+            const error = new Error('Registration email already exists');
+            error.number = 50006;
+            throw error;
+          }
+          if (action === 'register' && await repo.registrationMatchesMemberName(data.name)) {
+            throw new ApiError(409, 'A member with this name already exists. Ask the gym to check your existing Member ID before paying.');
+          }
           await repo.createRequest(data);
+          await bindCheckout(data.id);
           if (sessionToken) await repo.createSession(hash(sessionToken), null, data.id);
+          return { id: data.id, ...(sessionToken ? { token: sessionToken } : {}), status: 'PENDING' };
         });
-        return { id: data.id, ...(sessionToken ? { token: sessionToken } : {}), status: 'PENDING' };
+        if (result.reused) await this.removeImages(images);
+        return result;
       } catch (error) {
         console.error('[Renewal SQL error]', error);
         await this.removeImages(images);
         if (verification && verification.expiresAt > Date.now()) this.registrationTokens.set(verificationKey, verification);
         if (error.number === 50003 || error.originalError?.info?.number === 50003) {
-          throw new ApiError(409, 'This WhatsApp number already has an account or registration. Please sign in or contact the gym.');
+          throw new ApiError(409, 'This phone number already has an account or registration. Please sign in or contact the gym.');
         }
         if (error.number === 50006) {
           throw new ApiError(409, 'This email already has an account or registration. Please sign in or contact the gym.');
@@ -703,12 +868,14 @@ if (action === 'verify-otp') {
       }
     }
     if (action === 'complete-registration') {
+      if (this.sandboxPayments) throw new ApiError(403, 'Sandbox payments do not submit registrations for live approval.');
       const identity = await this.identity(token);
       if (!identity.requestId) throw new ApiError(403, 'Registration session unavailable.');
       const requestId = text(form, 'requestId', 128);
       if (requestId !== identity.requestId) throw new ApiError(403, 'You cannot update this registration.');
       const payment = await this.repo.paymentTransactionByRequest(requestId);
       if (!payment || payment.paymentStatus !== 'PAID') throw new ApiError(400, 'Payment has not been confirmed yet.');
+      if (isSandboxPayment(payment)) throw new ApiError(403, 'Sandbox payments do not submit registrations for live approval.');
       // The profile photo was already submitted during registration. The
       // receipt page only needs to collect the payment receipt.
       const photo = await this.preparePhoto(form.get('photo'), false);
@@ -754,11 +921,13 @@ if (action === 'verify-otp') {
       });
       return { ok: true, photoKey };
     }
-    if (action === 'pay-membership') {
+    if (action === 'pay-membership' || action === 'queue-counter-payment') {
       const requestId = text(form, 'requestId', 128);
 
-      const paymentMethod =
-        text(form, 'paymentMethod', 30, false) || 'NEXGO_N86';
+      const queueCounter = action === 'queue-counter-payment';
+      if (queueCounter && !this.counterPayments) throw new ApiError(403, 'Counter payment is unavailable.');
+      const paymentMethod = queueCounter ? 'NEXGO_N86'
+        : text(form, 'paymentMethod', 30, false) || (this.sandboxPayments ? 'HITPAY' : 'NEXGO_N86');
 
       if (this.controlledHitPayTest.enabled && paymentMethod !== 'HITPAY') {
         throw new ApiError(403, 'Only HitPay Sandbox is allowed during the controlled test.');
@@ -768,7 +937,7 @@ if (action === 'verify-otp') {
         throw new ApiError(400, 'Unsupported payment method.');
       }
 
-      if (paymentMethod === 'NEXGO_N86' && !this.sendSaleToTerminal) {
+      if (paymentMethod === 'NEXGO_N86' && (!queueCounter && (!this.sendSaleToTerminal || this.counterPayments))) {
         throw new ApiError(503, 'NEXGO payment is not configured.');
       }
 
@@ -780,7 +949,10 @@ if (action === 'verify-otp') {
         throw new ApiError(401, 'Please sign in or verify your registration first.');
       }
 
-      const identity = await this.identity(token);
+      const identity = await this.identity(token, true);
+      if (identity.renewalOnly && (paymentMethod !== 'HITPAY' || identity.requestId !== requestId)) {
+        throw new ApiError(403, 'Open HitPay from your current renewal checkout.');
+      }
       const paymentRequest = await this.repo.paymentRequest(requestId);
 
       if (!paymentRequest) {
@@ -816,6 +988,9 @@ if (action === 'verify-otp') {
         }
 
         const status = existingPayment.paymentStatus;
+        if (queueCounter && status === 'PENDING') {
+          return { success: true, invoice: existingPayment.invoiceNo, paymentStatus: status };
+        }
 
         if (status === 'PAID') {
           return {
@@ -830,6 +1005,16 @@ if (action === 'verify-otp') {
         }
 
         if (status === 'PENDING' || status === 'UNKNOWN') {
+          if (status === 'PENDING' && paymentMethod === 'HITPAY') {
+            let details = existingPayment.terminalResponse;
+            if (typeof details === 'string') {
+              try { details = JSON.parse(details); } catch { details = null; }
+            }
+            if (details?.checkoutUrl) return {
+              success: true, paymentStatus: 'PENDING', checkoutUrl: details.checkoutUrl,
+              invoice: existingPayment.invoiceNo, requestId, amountCents: existingPayment.amountCents
+            };
+          }
           return {
             success: false,
             invoice: existingPayment.invoiceNo,
@@ -914,6 +1099,8 @@ if (action === 'verify-otp') {
         );
       }
 
+      if (queueCounter) return { success: true, invoice: invoiceNo, paymentStatus: 'PENDING' };
+
       // HITPAY ONLINE PAYMENT
       if (paymentMethod === 'HITPAY') {
         const customer = identity.staff ?? identity.application;
@@ -926,6 +1113,12 @@ if (action === 'verify-otp') {
         }
 
         try {
+          const settings = await this.repo.receiptDetails?.();
+          const planPrice = paymentRequest.priceCents;
+          const items = Number.isInteger(planPrice) && planPrice >= 0 && planPrice < payment.amountCents && paymentRequest.kind === 'REGISTER'
+            ? [{ name: paymentRequest.planName, cents: planPrice },
+               { name: 'Registration Fee', cents: payment.amountCents - planPrice }]
+            : [{ name: paymentRequest.planName, cents: payment.amountCents }];
           const hitPayResponse =
             await this.hitPayClient.createPaymentRequest({
               amount: (payment.amountCents / 100).toFixed(2),
@@ -935,7 +1128,7 @@ if (action === 'verify-otp') {
               purpose: `Gym membership - ${paymentRequest.planName}`,
               reference_number: invoiceNo,
               redirect_url:
-                `${this.hitPayClient.returnUrl}?requestId=${encodeURIComponent(requestId)}&paymentReturn=hitpay&type=${paymentRequest.kind === 'RENEW' ? 'renewal' : 'registration'}`
+                buildHitPayReturnUrl(this.hitPayClient.returnUrl, requestId, paymentRequest.kind)
             });
 
           if (!hitPayResponse?.id || !hitPayResponse?.url) {
@@ -951,6 +1144,8 @@ if (action === 'verify-otp') {
               terminalResponse: {
                 provider: 'HITPAY',
                 paymentRequestId: hitPayResponse.id,
+                environment: this.sandboxPayments ? 'sandbox' : 'production',
+                receipt: { settings, items, customerName: customer.name },
                 checkoutUrl: hitPayResponse.url,
                 providerStatus: hitPayResponse.status
               }
@@ -1149,12 +1344,10 @@ if (action === 'verify-otp') {
     const providerStatus =
       String(providerResult?.status ?? '').toLowerCase();
 
-    const providerAmount = Number(providerResult?.amount);
+    const providerCents = hitPayAmountCents(providerResult?.amount);
 
     const amountMatches =
-      Number.isFinite(providerAmount) &&
-      Math.round(providerAmount * 100) ===
-        savedPayment.amountCents &&
+      providerCents === savedPayment.amountCents &&
       savedPayment.amountCents === paymentRequest.amountCents;
 
     const currencyMatches =
@@ -1241,7 +1434,7 @@ if (action === 'verify-otp') {
           ...savedDetails,
           provider: 'HITPAY',
           verifiedStatus: 'completed',
-          verifiedAmount: providerResult.amount,
+          verifiedAmount: providerCents / 100,
           verifiedCurrency: providerResult.currency,
           verifiedReference: providerResult.reference_number,
           verifiedAt: new Date().toISOString(),
@@ -1256,7 +1449,7 @@ if (action === 'verify-otp') {
       );
     }
 
-    if (this.sendPaymentSuccessful && (paymentEmail.EMAIL || paymentRequest.email)) {
+    if (!this.sandboxPayments && !isSandboxPayment(savedPayment) && this.sendPaymentSuccessful && (paymentEmail.EMAIL || paymentRequest.email)) {
       const claimed = await this.repo.claimPaymentEmailNotification(savedPayment.invoiceNo);
       if (!claimed) return {
         success: true,

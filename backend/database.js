@@ -1,7 +1,22 @@
 import sql from 'mssql';
+import { createRequire } from 'node:module';
+
+const poolDrivers = new WeakMap();
+export const sqlTypesFor = (pool) => poolDrivers.get(pool) ?? sql;
 
 export function createDatabase(config) {
-  const pool = new sql.ConnectionPool(config);
+  let driver = sql;
+  if (config.windowsAuthentication || config.localBackup) {
+    const require = createRequire(import.meta.url);
+    try {
+      driver = require('mssql/msnodesqlv8');
+    } catch (error) {
+      if (error.code !== 'MODULE_NOT_FOUND') throw error;
+      driver = createRequire(new URL('../../acessgym/package.json', import.meta.url))('mssql/msnodesqlv8');
+    }
+  }
+  const pool = new driver.ConnectionPool(config);
+  poolDrivers.set(pool, driver);
   pool.on('error', () => console.error('SQL connection interrupted.'));
   return pool;
 }

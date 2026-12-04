@@ -6,6 +6,15 @@ import {
 
 const HITPAY_TIMEOUT_MS = 30000;
 
+export function hitPayAmountCents(amount) {
+  if (typeof amount !== 'string' && typeof amount !== 'number') return null;
+  const value = String(amount).trim();
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.replaceAll(',', '').split('.');
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
 export function createHitPayClient(config) {
   if (!config?.apiKey) {
     throw new Error('HitPay API Key is missing.');

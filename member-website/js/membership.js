@@ -1,9 +1,7 @@
-const API_BASE_URL =
-    ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname)
-        ? "http://localhost:3000"
-        : "https://membership-api.smartgogo.net";
+const API_BASE_URL = window.MEMBER_API_BASE_URL ?? "";
 
 const token = sessionStorage.getItem("memberToken");
+let currentMembershipValidEnd = null;
 
 if (!token) {
     window.location.href = "index.html";
@@ -70,7 +68,16 @@ async function loadMembership() {
             }
         }
 
-        const membership = data.membership;
+        const access = data.membership;
+        currentMembershipValidEnd = access?.validEnd ?? null;
+        const now = Date.now();
+        const periods = data.membershipPeriods || [];
+        const current = periods.findLast(period => Date.parse(period.validStart) <= now && Date.parse(period.validEnd) >= now);
+        const upcoming = periods.filter(period => Date.parse(period.validStart) > now);
+        const membership = current ? { ...access, ...current } : access;
+        const selectedPlan = JSON.parse(sessionStorage.getItem("membershipPlans") || "[]")
+            .find(plan => plan.id === sessionStorage.getItem("selectedMembershipPlan"));
+        if (selectedPlan) updateRenewalPeriod(selectedPlan);
 
         if (!membership) {
 
@@ -213,6 +220,7 @@ function formatMembershipDate(dateValue) {
     }
 
     return date.toLocaleDateString("en-GB", {
+        timeZone: "Asia/Kuala_Lumpur",
         day: "2-digit",
         month: "short",
         year: "numeric"
@@ -253,7 +261,7 @@ currentMembership.innerHTML = `
             <div>
 
                 <h3>
-                    ${membership.plan || "Membership"}
+                    <span id="currentPlanName"></span>
                 </h3>
 
                 <span class="${statusClass}">
@@ -310,7 +318,7 @@ currentMembership.innerHTML = `
     </button>
 </div>
 
-            ${renewalWarning}
+            ${upcoming.length ? "" : renewalWarning}
 
 
         <div class="membership-progress-section">
@@ -337,6 +345,31 @@ currentMembership.innerHTML = `
     </div>
 
 `;
+
+        document.getElementById("currentPlanName").textContent = membership.plan || "Membership";
+        if (upcoming.length) {
+            const schedule = document.createElement("section");
+            schedule.className = "membership-upcoming";
+            const heading = document.createElement("h3");
+            heading.textContent = "Upcoming renewals";
+            schedule.append(heading);
+            for (const period of upcoming) {
+                const row = document.createElement("div");
+                row.className = "membership-upcoming-row";
+                const plan = document.createElement("strong");
+                plan.textContent = period.plan;
+                const dates = document.createElement("span");
+                dates.textContent = `${renewalDateFormat.format(new Date(period.validStart))} – ${renewalDateFormat.format(new Date(period.validEnd))}`;
+                const badge = document.createElement("small");
+                badge.textContent = "Paid · starts later";
+                row.append(plan, dates, badge);
+                schedule.append(row);
+            }
+            const paidThrough = document.createElement("p");
+            paidThrough.textContent = `Access paid through ${renewalDateFormat.format(new Date(access.validEnd))}.`;
+            schedule.append(paidThrough);
+            currentMembership.append(schedule);
+        }
 
     } catch (error) {
 
@@ -495,6 +528,24 @@ targetContainer.innerHTML = plans.map(plan => {
 // CHOOSE PLAN
 // ==========================================
 
+function updateRenewalPeriod(plan) {
+    const notice = document.getElementById("renewalPeriodNotice");
+    if (!notice) return;
+    const period = Date.parse(currentMembershipValidEnd) > Date.now()
+        ? projectRenewalPeriod(currentMembershipValidEnd, plan) : null;
+    if (!period) {
+        notice.hidden = true;
+        return;
+    }
+    const format = plan.durationUnit === "MINUTES"
+        ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" })
+        : renewalDateFormat;
+    document.getElementById("currentExpiry").textContent = format.format(period.expiry);
+    document.getElementById("renewalStarts").textContent = format.format(period.start);
+    document.getElementById("projectedExpiry").textContent = format.format(period.end);
+    notice.hidden = false;
+}
+
 function choosePlan(planId) {
 
     sessionStorage.setItem(
@@ -533,7 +584,7 @@ function choosePlan(planId) {
 
             <p>
                 Membership Plan:
-                <strong>${selectedPlan.name}</strong>
+                <strong id="renewalPlanName"></strong>
             </p>
 
             <p>
@@ -541,9 +592,16 @@ function choosePlan(planId) {
                 <strong>RM ${price}</strong>
             </p>
 
-            <p>
-                Please review your membership plan before continuing to payment.
-            </p>
+            <aside id="renewalPeriodNotice" class="renewal-period-notice" aria-live="polite" hidden>
+                <p><strong>Your remaining membership time is kept.</strong>
+                    Your renewal will be added after your current membership ends.
+                </p>
+                <dl>
+                    <div><dt>Access paid through</dt><dd id="currentExpiry"></dd></div>
+                    <div><dt>Renewal starts</dt><dd id="renewalStarts"></dd></div>
+                    <div><dt>Estimated new expiry</dt><dd id="projectedExpiry"></dd></div>
+                </dl>
+            </aside>
 
             <button
                 type="button"
@@ -554,6 +612,12 @@ function choosePlan(planId) {
 
         </div>
     `;
+    document.getElementById("renewalPlanName").textContent = selectedPlan.name;
+    const section = document.getElementById("renewalSection");
+    section.style.display = "block";
+    updateRenewalPeriod(selectedPlan);
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    section.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
 }
 
 async function continueRenewalPayment() {
@@ -645,9 +709,30 @@ async function loadMembershipTransactions() {
     }
 }
 
-loadMembership();
+if (token?.startsWith("renew_")) {
+    document.querySelector(".membership-welcome-profile, .membership-profile")?.remove();
+    document.querySelector(".membership-welcome h1").textContent = "Renew membership";
+    document.querySelector(".membership-description").textContent = "Choose a plan to extend your membership.";
+    document.querySelector(".membership-transactions-section").hidden = true;
+    document.querySelector(".back-button").hidden = true;
+    fetch(`${API_BASE_URL}/api/member-app?view=renewal-period`, {
+        headers: { Authorization: `Bearer ${token}`, "X-Workspace": sessionStorage.getItem("workspace") || "" }
+    }).then(async response => {
+        if (!response.ok) throw new Error("Unable to load current expiry.");
+        const { validEnd } = await response.json();
+        currentMembershipValidEnd = validEnd;
+        document.getElementById("currentMembership").textContent = validEnd
+            ? `Current expiry: ${renewalDateFormat.format(new Date(validEnd))}`
+            : "No current expiry on record.";
+        const plan = JSON.parse(sessionStorage.getItem("membershipPlans") || "[]")
+            .find(item => item.id === sessionStorage.getItem("selectedMembershipPlan"));
+        if (plan) updateRenewalPeriod(plan);
+    }).catch(error => { document.getElementById("currentMembership").textContent = error.message; });
+} else {
+    loadMembership();
+    loadMembershipTransactions();
+}
 loadPlans();
-loadMembershipTransactions();
 
 async function submitRenewalRequest() {
     const selectedPlan =
