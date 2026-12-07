@@ -6,6 +6,7 @@ import {
   controlledHitPayTestConfig,
   nexgoConfig,
   localLiveDevelopmentConfig,
+  gymStoryPhoneSignIn,
   loadEnvironment
 } from './config.js';
 import { createDatabase, connectionError } from './database.js';
@@ -82,8 +83,9 @@ try {
     }
     const serviceByWorkspace = new Map();
     const emailService = createEmailService(env);
-    const phoneOnly = env.MEMBER_PHONE_ONLY === 'true' && dbConfig.windowsAuthentication
-      && env.DB_DATABASE === 'UFitnessACM_Export';
+    const phoneOnly = gymStoryPhoneSignIn(env, config)
+      || (env.MEMBER_PHONE_ONLY === 'true' && dbConfig.windowsAuthentication
+        && env.DB_DATABASE === 'UFitnessACM_Export');
     const counterSecret = config.fixedWorkspace && env.NEXGO_TERMINAL_URL?.trim()
       && /^[a-f0-9]{64}$/.test(env.MEMBER_COUNTER_SECRET ?? '') ? env.MEMBER_COUNTER_SECRET : undefined;
     const server = createApp({

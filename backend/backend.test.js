@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { controlledHitPayTestConfig, databaseConfig, hitPayConfig, localLiveDevelopmentConfig } from './config.js';
+import { controlledHitPayTestConfig, databaseConfig, gymStoryPhoneSignIn, hitPayConfig, localLiveDevelopmentConfig } from './config.js';
 import { createApp } from './app.js';
 import { MemberService } from './member-service.js';
 
@@ -8,6 +8,18 @@ const env = {
   DB_SERVER: 'sql.example.test', DB_PORT: '1434', DB_USER: 'test',
   DB_PASSWORD: 'test-secret', DB_DATABASE: 'test-db',
 };
+
+test('Gym Story phone sign-in requires the explicit flag, workspace, database and hostname', () => {
+  const settings = { MEMBER_PHONE_ONLY: 'true', DB_DATABASE: 'GymStoryACM_Imported',
+    MEMBER_PORTAL_PUBLIC_URL: 'https://gymstory.smartgogo.net' };
+  const portal = { fixedWorkspace: '5d3b2ae7-e04a-4142-b447-757c8e238f7e', renewalLookup: true };
+  assert.equal(gymStoryPhoneSignIn(settings, portal), true);
+  assert.equal(gymStoryPhoneSignIn(settings, { ...portal, fixedWorkspace: 'another-workspace' }), false);
+  assert.equal(gymStoryPhoneSignIn(settings, { ...portal, renewalLookup: false }), false);
+  assert.equal(gymStoryPhoneSignIn({ ...settings, MEMBER_PHONE_ONLY: 'false' }, portal), false);
+  assert.equal(gymStoryPhoneSignIn({ ...settings, DB_DATABASE: 'GymACM' }, portal), false);
+  assert.equal(gymStoryPhoneSignIn({ ...settings, MEMBER_PORTAL_PUBLIC_URL: 'https://another.example' }, portal), false);
+});
 
 test('controlled HitPay test mode is development-only, Sandbox-only and allowlisted', () => {
   const sandbox = hitPayConfig({ HITPAY_ENV: 'sandbox' });

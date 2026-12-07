@@ -165,8 +165,22 @@ Run `npm ci` from `backend`, then
 `pm2.cmd start server.js --name gym-story-member-portal`. Test
 `http://127.0.0.1:3106/api/health` on the company server, then verify the public
 HTTPS hostname, Gym Story branding, and OTP before sending the link to members.
-The template uses HitPay Sandbox and leaves the Gym Story PayOne terminal
-unconfigured until its integration is available.
+The Gym Story template uses the gym's own production HitPay key and webhook
+salt. Register `/api/hitpay/webhook` on the public hostname and subscribe to
+`payment_request.completed`. PayOne is outside this release.
+
+Existing members sign in using their registered phone number. New
+registrations use email OTP. Phone-only access is enabled only by the
+Gym Story deployment settings in this template.
+
+Deploy the companion Staff Web branch
+`release/gym-story-portal-activation` on the Gym Story PC before opening the
+portal to customers. On that PC, keep background workers enabled and set
+`ACS_PORTAL_AUTO_ACTIVATION_WORKSPACE_ID=5d3b2ae7-e04a-4142-b447-757c8e238f7e`
+and `ACS_PORTAL_AUTO_ACTIVATION_DEVICE_IDS` to the intended terminal IDs.
+The staff worker verifies recorded production payments before activating
+memberships. Share the public link after confirming activation and checking
+terminal sync with a verified payment.
 
 Start the backend with `npm ci` and `npm start` from this directory. Keep
 `member-website` alongside `backend` in the shipped folder. The backend serves

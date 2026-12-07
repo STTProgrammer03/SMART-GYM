@@ -330,7 +330,7 @@ if (path === '/api/health' && request.method === 'GET') {
         }
 
         const workspace = await findHitPayWorkspace(paymentRequestId);
-        if (!workspace) {
+        if (!workspace || (fixedWorkspace && workspace !== fixedWorkspace)) {
           return send(404, { error: 'HitPay payment workspace was not found.' });
         }
 

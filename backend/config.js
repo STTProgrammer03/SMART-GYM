@@ -119,6 +119,13 @@ export function otpConfig(env) {
   return { enabled: boolean(env.OTP_ENABLED, 'OTP_ENABLED', true) };
 }
 
+export function gymStoryPhoneSignIn(env, { fixedWorkspace, renewalLookup }) {
+  return env.MEMBER_PHONE_ONLY === 'true' && renewalLookup
+    && fixedWorkspace === '5d3b2ae7-e04a-4142-b447-757c8e238f7e'
+    && env.DB_DATABASE === 'GymStoryACM_Imported'
+    && env.MEMBER_PORTAL_PUBLIC_URL === 'https://gymstory.smartgogo.net';
+}
+
 export function hitPayConfig(env) {
   const environment = (env.HITPAY_ENV || 'sandbox').trim();
 
