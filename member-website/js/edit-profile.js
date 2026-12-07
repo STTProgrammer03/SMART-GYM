@@ -2,6 +2,34 @@ const API_BASE_URL = window.MEMBER_API_BASE_URL ?? "";
 
 const token = sessionStorage.getItem("memberToken");
 const workspace = sessionStorage.getItem("workspace") || "";
+const photoInput = document.getElementById("photo");
+const photoPreview = document.getElementById("editPhotoPreview");
+let photoUrl;
+
+function showPhoto(blob) {
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+    photoUrl = URL.createObjectURL(blob);
+    photoPreview.src = photoUrl;
+    photoPreview.hidden = false;
+}
+
+async function loadCurrentPhoto() {
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/member-app?view=photo`, { headers: authHeaders() });
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (!photoInput.files.length) showPhoto(blob);
+    } catch {
+        // The default avatar remains visible if the current photo is unavailable.
+    }
+}
+
+photoInput.addEventListener("change", () => {
+    const file = photoInput.files[0];
+    if (file && file.size <= 5 * 1024 * 1024 && /^image\/(jpeg|png|webp)$/.test(file.type)) {
+        showPhoto(file);
+    }
+});
 
 function authHeaders() {
     return {
@@ -58,6 +86,7 @@ async function loadProfile() {
         document.getElementById("memberId").value =
             data.memberId || "";
 
+        if (data.photoKey) void loadCurrentPhoto();
 
     } catch (error) {
 
@@ -135,8 +164,6 @@ formData.append(
             "birthDate",
             birthDate
         );
-
-        const photoInput = document.getElementById("photo");
 
 if (photoInput.files.length > 0) {
     formData.append("photo", photoInput.files[0]);

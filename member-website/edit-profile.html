@@ -1,221 +1,77 @@
-<!DOCTYPE html>
+﻿<!doctype html>
 <html lang="en">
-
 <head>
-
-    <meta charset="UTF-8">
-
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1.0"
-    >
-
-    <title>Edit Profile - U FITNESS GYM</title>
-
-    <link
-        rel="stylesheet"
-        href="css/style.css"
-    >
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Edit Profile | Member Portal</title>
+    <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/portal-dark.css?v=3">
-
+    <link rel="stylesheet" href="css/edit-profile.css">
 </head>
+<body class="edit-profile-page">
+    <main class="edit-profile">
+        <header class="edit-profile-header">
+            <a class="edit-profile-back" href="profile.html">&larr; My profile</a>
+            <h1>Edit profile</h1>
+        </header>
 
-<body>
+        <form id="editProfileForm" class="edit-profile-card">
+            <section class="edit-profile-section edit-profile-photo">
+                <h2>Profile photo</h2>
+                <div class="edit-profile-photo-row">
+                    <div class="edit-profile-avatar" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                            <circle cx="12" cy="8" r="3"></circle>
+                            <path d="M5 20v-1a7 7 0 0 1 14 0v1"></path>
+                        </svg>
+                        <img id="editPhotoPreview" alt="" hidden>
+                    </div>
+                    <div class="edit-profile-upload">
+                        <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="user" aria-label="Profile photo" aria-describedby="photoHelp">
+                        <small id="photoHelp">JPG, PNG or WebP · Up to 5 MB</small>
+                    </div>
+                </div>
+            </section>
 
-    <div class="dashboard-container">
-
-        <!-- Back Button -->
-
-        <button
-            class="back-button"
-            onclick="window.location.href='profile.html'"
-        >
-            ← Back
-        </button>
-
-
-        <!-- Page Header -->
-
-        <div class="profile-page-header">
-
-            <h1>Edit Profile</h1>
-
-            <p>
-                Update your personal information.
-            </p>
-
-        </div>
-
-
-        <!-- Edit Profile Card -->
-
-        <div class="profile-page-card">
-
-            <form id="editProfileForm">
-
-                <!-- Profile Photo -->
-
-<div class="profile-form-group">
-
-    <label for="photo">
-        Profile Photo
-    </label>
-
-   <input
-    type="file"
-    id="photo"
-    name="photo"
-    accept="image/*"
-    capture="user"
->
-
-    <small>
-        Upload a PNG, JPG or WebP image. Maximum 5 MB.
-    </small>
-
-</div>
-
-
-                <!-- Full Name -->
-
-                <div class="profile-form-group">
-
-                    <label for="fullName">
-                        Full Name
+            <section class="edit-profile-section">
+                <h2>Personal details</h2>
+                <div class="edit-profile-fields">
+                    <label for="email">Email
+                        <input type="email" id="email" name="email" autocomplete="email" placeholder="Enter your email">
                     </label>
-
-                    <input
-                        type="text"
-                        id="fullName"
-                        name="fullName"
-                        readonly
-                    >
-
-                    <small>
-                        Full name cannot be changed.
-                    </small>
-
-                </div>
-
-
-                <!-- WhatsApp -->
-
-                <div class="profile-form-group">
-
-                    <label for="phone">
-                        Phone Number
+                    <label for="birthDate">Date of birth
+                        <input type="date" id="birthDate" name="birthDate" autocomplete="bday">
                     </label>
-
-                    <input
-                        type="text"
-                        id="phone"
-                        name="phone"
-                        readonly
-                    >
-
-                    <small>
-                        Phone number cannot be changed.
-                    </small>
-
                 </div>
+            </section>
 
-
-                <!-- Email -->
-
-                <div class="profile-form-group">
-
-                    <label for="email">
-                        Email
+            <section class="edit-profile-section">
+                <h2>Membership details</h2>
+                <p>Contact the gym to update these details.</p>
+                <div class="edit-profile-fields edit-profile-readonly">
+                    <label for="fullName">Full name
+                        <input type="text" id="fullName" name="fullName" readonly>
                     </label>
-
-                    <input
-                        type="email"
-                        id="email"
-                        name="email"
-                        placeholder="Enter your email"
-                    >
-
-                </div>
-
-
-                <!-- Date of Birth -->
-
-                <div class="profile-form-group">
-
-                    <label for="birthDate">
-                        Date of Birth
+                    <label for="phone">Phone number
+                        <input type="tel" id="phone" name="phone" readonly>
                     </label>
-
-                    <input
-                        type="date"
-                        id="birthDate"
-                        name="birthDate"
-                    >
-
-                </div>
-
-
-                <!-- Member ID -->
-
-                <div class="profile-form-group">
-
-                    <label for="memberId">
-                        Member ID
+                    <label for="memberId">Member ID
+                        <input type="text" id="memberId" name="memberId" readonly>
                     </label>
-
-                    <input
-                        type="text"
-                        id="memberId"
-                        name="memberId"
-                        readonly
-                    >
-
-                    <small>
-                        Member ID cannot be changed.
-                    </small>
-
                 </div>
+            </section>
 
-
-                <!-- Message -->
-
-                <p
-                    id="editProfileMessage"
-                    class="profile-form-message"
-                ></p>
-
-
-                <!-- Buttons -->
-
-                <div class="profile-form-actions">
-
-                    <button
-                        type="submit"
-                        class="profile-save-button"
-                    >
-                        Save Changes
-                    </button>
-
-                    <button
-                        type="button"
-                        class="profile-cancel-button"
-                        onclick="window.location.href='profile.html'"
-                    >
-                        Cancel
-                    </button>
-
+            <footer class="edit-profile-footer">
+                <p id="editProfileMessage" class="profile-form-message" role="status"></p>
+                <div class="edit-profile-actions">
+                    <a href="profile.html">Cancel</a>
+                    <button type="submit">Save changes</button>
                 </div>
-
-            </form>
-
-        </div>
-
-    </div>
-
+            </footer>
+        </form>
+    </main>
 
     <script src="js/config.js"></script>
-    <script src="js/edit-profile.js"></script>
-
+    <script src="js/edit-profile.js?v=2"></script>
 </body>
-
 </html>
